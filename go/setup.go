@@ -41,12 +41,16 @@ func isAuthenticatedResult(r M) bool {
 		return false
 	}
 	text := strings.ToLower(fmt.Sprint(r["stdout"], "\n", r["stderr"]))
-	for _, m := range []string{"not logged", "not authorized", "unauthorized", "log in", "login required"} {
+	return strings.TrimSpace(text) != "" && !loginRequired(text)
+}
+func loginRequired(text string) bool {
+	text = strings.ToLower(text)
+	for _, m := range []string{"not logged", "not authorized", "unauthorized", "log in", "login required", "please login", "sign in", "not authenticated", "logged out"} {
 		if strings.Contains(text, m) {
-			return false
+			return true
 		}
 	}
-	return strings.TrimSpace(text) != ""
+	return false
 }
 func accountStatus(c M) M {
 	installation := cliInstallationStatus(c)
@@ -196,12 +200,7 @@ func completeSetup(c, p M) (M, error) {
 			tp[k] = v
 		}
 	}
-	if v := strings.TrimSpace(fmt.Sprint(p["test_url"])); v != "" && v != "<nil>" {
-		section(c, "vpn")["test_url"] = v
-	}
-	if v := strings.TrimSpace(fmt.Sprint(p["expected_text"])); v != "" && v != "<nil>" {
-		section(c, "vpn")["expected_text"] = v
-	}
+
 	if v, ok := p["automation_enabled"].(bool); ok {
 		section(c, "automation")["enabled"] = v
 	}

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Keenetic VPN Panel - Сеть</title>
+    <link rel="icon" href="/assets/logo.ico" type="image/x-icon" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body data-page="network">
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand-block">
+          <div class="brand-mark">
+            <img src="/assets/logo.ico" alt="Keenetic VPN Panel" />
+          </div>
+          <div>
+            <p class="brand-eyebrow">AdGuard VPN</p>
+            <h1>Keenetic Control</h1>
+          </div>
+        </div>
+
+        <nav class="nav-list">
+          <a href="/index.html" class="nav-link" data-nav="dashboard">Обзор</a>
+          <a href="/settings.html" class="nav-link" data-nav="settings">Параметры</a>
+          <a href="/logs.html" class="nav-link" data-nav="logs">Логи</a>
+          <a
+            href="https://github.com/Phaum/keenetic-vpn-panel"
+            class="nav-link"
+            target="_blank"
+            rel="noreferrer"
+          >GitHub проекта</a>
+        </nav>
+
+        <div class="sidebar-panel">
+          <span class="meta-label">Текущая локация VPN</span>
+          <strong id="sidebar-vpn-location" role="status">Проверяем…</strong>
+        </div>
+
+        <section class="sidebar-links-panel">
+          <div class="sidebar-links-head">
+            <span class="meta-label">Ресурсы LAN</span>
+            <a href="/settings.html#resources-config" class="sidebar-mini-link">Изменить</a>
+          </div>
+          <div id="sidebar-resource-links" class="sidebar-resource-links">
+            <div class="sidebar-resource-empty">Ссылки ещё не добавлены.</div>
+          </div>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <h2>Сеть</h2>
+          <div class="action-cluster"><button id="net-refresh">Обновить</button></div>
+        </header>
+        <div id="net-feedback" role="status" aria-live="polite"></div>
+        <nav class="net-nav" aria-label="Разделы сети">
+          <a href="#overview">Диагностика</a><a href="#history">История</a>
+          <a href="#devices">Устройства</a><a href="#system">Система</a>
+        </nav>
+        <section data-network="overview">
+          <section class="panel overview" id="net-summary">
+            <div class="brief-row">
+              <h3 id="net-headline" aria-live="polite">Загрузка состояния сети…</h3>
+              <div class="action-cluster">
+                <button type="button" class="ghost" id="net-configure">Настроить</button>
+              <button type="button" class="primary" id="net-run">Проверить сеть</button>
+                <a href="/network.html#history">История →</a>
+              </div>
+            </div>
+            <div id="net-results" aria-live="polite"></div>
+          </section>
+          <div class="panel"><div class="net-row"><h3>Доступность сервисов</h3><button id="net-services">Проверить сервисы</button></div>
+            <p class="net-note">Проверка использует сохранённые <a href="/settings.html#monitoring-config">политики сервисов</a>. Если управление маршрутами включено, они могут измениться.</p>
+            <div id="net-service-table"></div>
+          </div>
+          <section class="panel"><h3>Сравнение DNS</h3>
+            <form id="net-options" class="field-grid">
+              <label>Контрольный домен<input name="domain" required></label>
+              <label>Серверы DNS через запятую<input name="resolvers" required></label>
+              <div class="net-row full-span">
+                <button id="net-compare-dns" type="submit">Сравнить ответы</button>
+                <button id="net-save-dns" type="submit">Сохранить параметры DNS</button>
+              </div>
+            </form>
+            <p class="net-note">Сравнение использует введённые значения. Для проверок сети сохраните их. Разные A-записи могут быть нормой для CDN.</p>
+            <div id="net-answers"></div>
+          </section>
+          <section class="panel">
+            <div class="net-row"><h3>Проверка сервиса</h3><a href="/settings.html#monitoring-config">Мониторинг ресурсов → Сервисы</a></div>
+            <form id="net-probe" class="field-grid">
+              <label>Сервис<select name="saved_url"><option value="">Произвольный URL</option></select></label>
+              <label>Маршрут<select name="path"><option value="current">Текущий путь</option><option value="all">Сравнить все пути</option><option value="direct">Напрямую</option><option value="nfqws">NFQWS</option><option value="vpn">VPN</option></select></label>
+              <label>URL для проверки<input name="url" type="url" placeholder="https://example.org/" required></label>
+              <label>Ожидаемый текст<input name="expected_text" placeholder="Необязательно"></label>
+              <label>Таймаут запроса, сек<input name="timeout_seconds" type="number" min="1" max="60" required></label>
+              <label>Количество попыток<input name="attempts" type="number" min="1" max="10" value="1" required></label>
+              <label>Пауза между попытками, сек<input name="retry_delay" type="number" min="0" max="60" value="0" required></label>
+              <div class="action-cluster left">
+                <button class="primary" type="submit" id="run-check" disabled>Проверить</button>
+                <button type="button" class="ghost" id="net-probe-add" hidden>Добавить в мониторинг</button>
+              </div>
+            </form>
+            <p class="net-note" id="net-probe-note"></p>
+            <p id="net-probe-status" role="status"></p>
+            <div id="net-probe-results"></div>
+          </section>
+          <section class="panel"><h3>Стабильность соединения</h3>
+            <p>Четыре HTTPS-запроса через SOCKS5 с интервалом 10 секунд. Сервер может закрыть соединение при простое. Тест не проверяет WebSocket конкретного приложения.</p>
+            <button id="net-long">Начать проверку</button><p id="net-long-result" role="status"></p>
+          </section>
+        </section>
+        <section data-network="history" hidden>
+          <div class="panel">
+            <div class="net-row"><h3>Локации VPN</h3><select id="net-period" aria-label="Период для локаций VPN и доступности по времени"><option value="1">За час</option><option value="24" selected>За сутки</option><option value="168">За неделю</option></select></div>
+            <p class="net-note">Подключения при восстановлении и отдельные замеры VPN по активным локациям. Время включает HTTPS-запрос.</p><div id="net-locations"></div>
+            <p><a href="/logs.html#journal">Открыть журнал событий →</a></p>
+          </div>
+          <div class="panel">
+            <h3>Доступность по времени</h3>
+            <p class="net-note">Доля успешных проверок по сохранённым замерам. Серый штрих означает отсутствие данных.</p>
+            <div id="net-chart"></div>
+          </div>
+        </section>
+        <section data-network="devices" hidden>
+          <div class="panel" id="net-clients">
+            <div class="brief-row"><h3>Устройства</h3><button class="ghost small" id="net-clients-refresh">Обновить список</button></div>
+            <p class="net-note" id="net-client-count" role="status">Загрузка устройств…</p>
+            <div class="client-tools">
+              <input id="net-device-search" type="search" placeholder="Имя, IP, MAC или интерфейс" aria-label="Поиск устройства">
+              <select id="net-client-filter" aria-label="Показать устройства">
+                <option value="all">Все устройства</option><option value="online">В сети</option>
+                <option value="errors">С ошибками DNS</option><option value="filtered">С фильтрацией</option>
+                <option value="rules">С назначенным правилом</option>
+              </select>
+            </div>
+            <div id="net-devices"></div>
+            <p class="net-note" id="net-client-note"></p>
+          </div>
+          <section class="panel" id="net-client-card" hidden aria-labelledby="net-client-name">
+            <div class="brief-row"><h3 id="net-client-name" tabindex="-1"></h3><button class="ghost small" id="net-close-client">К списку</button></div>
+            <div id="net-client-overview"></div>
+            <div class="client-actions">
+              <button id="net-ping">Проверить доступность</button>
+              <button id="net-journal" class="ghost">Журнал запросов</button>
+            </div>
+            <p id="net-client-status" role="status"></p>
+            <h4>Маршрут устройства</h4>
+            <div class="client-actions">
+              <select id="net-policy" aria-label="Маршрут устройства">
+                <option value="default">По правилам сервисов</option><option value="direct">Напрямую</option>
+                <option value="vpn">VPN</option><option value="nfqws">NFQWS</option>
+                <option value="exclude">Исключить из VPN панели</option>
+              </select>
+              <button id="net-apply-client">Применить маршрут</button>
+            </div>
+            <p class="net-note" id="net-route-note"></p>
+            <p role="status" id="net-route-status"></p>
+            <div id="net-query-box" hidden>
+              <h4>Журнал DNS за последний час</h4>
+              <div class="client-tools">
+                <input type="search" id="net-query-search" placeholder="Поиск домена" aria-label="Поиск домена">
+                <select id="net-query-filter" aria-label="Результат DNS"><option value="">Все запросы</option><option value="filtered">Фильтрация</option><option value="error">Ошибки DNS</option><option value="ok">Без ошибок</option></select>
+              </div>
+              <p class="net-note" id="net-query-note"></p>
+              <div id="net-query-table"></div>
+            </div>
+          </section>
+        </section>
+        <section data-network="system" hidden>
+          <div class="panel">
+            <div class="brief-row"><h3>Сведения о панели</h3><button id="refresh-state">Обновить</button></div>
+            <dl class="panel-facts">
+              <dt>Адрес панели</dt><dd id="panel-url">—</dd>
+              <dt>Файл настроек</dt><dd id="config-path">—</dd>
+              <dt>Локальные ресурсы</dt><dd id="aside-resource-count">—</dd>
+              <dt>Последняя генерация скрипта</dt><dd id="last-generation-summary">—</dd>
+              <dt>Последнее обновление</dt><dd id="last-update-summary">—</dd>
+              <dt>Автозапуск</dt><dd id="autostart-last-action">—</dd>
+            </dl>
+          </div>
+          <div class="panel"><h3>Хранилище панели</h3><div id="net-disk"></div></div>
+          <div class="panel">
+            <h3>Уведомления</h3><p id="net-delivery"></p>
+            <button id="net-notify">Уведомления браузера</button>
+          </div>
+          <div class="panel"><div class="net-row"><h3>Резервные копии</h3><button id="net-backup">Создать копию</button></div>
+            <p class="net-note">Последние пять копий конфигурации панели. Перед восстановлением можно проверить изменения. Новый адрес или порт вступит в силу после перезапуска.</p>
+            <div id="net-backups"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

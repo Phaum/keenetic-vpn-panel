@@ -24,7 +24,6 @@
           <a href="/index.html" class="nav-link" data-nav="dashboard">Обзор</a>
           <a href="/settings.html" class="nav-link" data-nav="settings">Параметры</a>
           <a href="/logs.html" class="nav-link" data-nav="logs">Логи</a>
-          <a href="/script.html" class="nav-link" data-nav="script">Авто исполнитель</a>
           <a
             href="https://github.com/Phaum/keenetic-vpn-panel"
             class="nav-link"
@@ -34,16 +33,8 @@
         </nav>
 
         <div class="sidebar-panel">
-          <span class="meta-label">Адрес панели</span>
-          <strong id="sidebar-panel-url">-</strong>
-        </div>
-        <div class="sidebar-panel">
-          <span class="meta-label">Локальных ресурсов</span>
-          <strong id="sidebar-resource-count">-</strong>
-        </div>
-        <div class="sidebar-panel">
-          <span class="meta-label">Последняя рабочая локация</span>
-          <strong id="sidebar-last-good-location">-</strong>
+          <span class="meta-label">Текущая локация VPN</span>
+          <strong id="sidebar-vpn-location" role="status">Проверяем…</strong>
         </div>
 
         <section class="sidebar-links-panel">
@@ -61,7 +52,7 @@
         <header class="topbar">
           <div>
             <p class="topbar-eyebrow">Config center</p>
-            <h2>Настройки панели и сценария</h2>
+            <h2>Параметры</h2>
             <p class="topbar-copy">
               Все редактируемые параметры.
             </p>
@@ -75,71 +66,246 @@
         <section class="panel">
           <form id="config-form" class="config-layout">
             <div class="config-main">
-              <section class="form-block" id="routing-mode-config">
+              <section class="form-block" id="automation-config" data-tab="Автоматизация">
                 <div class="block-head">
-                  <h4>Расписание автопроверки</h4>
+                  <h4>Автоматизация</h4>
                   <div class="section-actions">
                     <button class="ghost small" type="button" id="automation-refresh-status">Статус</button>
-                    <button class="ghost small" type="button" id="automation-toggle">Переключить</button>
+                    <button class="primary small" type="button" id="automation-save">Сохранить автоматизации</button>
                   </div>
                 </div>
+                <p id="automation-availability" class="monitor-note">Проверяем доступность…</p>
+                <table class="schedule-table">
+                  <thead><tr><th>Автоматизация</th><th>Состояние</th><th>Доступность</th><th>Интервал, сек</th></tr></thead>
+                  <tbody>
+                    <tr data-automation="network">
+                      <th scope="row">Состояние сети</th>
+                      <td><label class="automation-toggle"><input type="checkbox" name="diagnostics.enabled" aria-label="Состояние сети" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td><input type="number" name="diagnostics.interval" aria-label="Состояние сети, интервал в секундах" min="60" max="86400" required></td>
+                    </tr>
+                    <tr data-automation="services">
+                      <th scope="row">Доступность сервисов</th>
+                      <td><label class="automation-toggle"><input type="checkbox" name="automation.enabled" aria-label="Доступность сервисов" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td><input type="number" name="automation.check_interval" aria-label="Доступность сервисов, интервал в секундах" min="1" max="86400" required></td>
+                    </tr>
+                    <tr data-automation="vpn">
+                      <th scope="row">Состояние VPN</th>
+                      <td><label class="automation-toggle"><input type="checkbox" name="vpn_health.scheduled" aria-label="Состояние VPN" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td><input type="number" name="vpn_health.check_interval" aria-label="Состояние VPN, интервал в секундах" min="10" max="3600" required></td>
+                    </tr>
+                    <tr data-automation="repair">
+                      <th scope="row">Восстановление VPN</th>
+                      <td><label class="automation-toggle"><input type="checkbox" data-mirror="vpn_health.enabled" aria-label="Восстановление VPN" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td>—</td>
+                    </tr>
+                    <tr data-automation="proxy">
+                      <th scope="row">Перезапуск Proxy0</th>
+                      <td><label class="automation-toggle"><input type="checkbox" data-mirror="diagnostics.repair_proxy" aria-label="Перезапуск Proxy0" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td>—</td>
+                    </tr>
+                    <tr data-automation="discovery">
+                      <th scope="row">Обнаружение доменов</th>
+                      <td><label class="automation-toggle"><input type="checkbox" data-mirror="monitoring.discovery_enabled" aria-label="Обнаружение доменов" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td>—</td>
+                    </tr>
+                    <tr data-automation="auto">
+                      <th scope="row">Автодобавление сервисов</th>
+                      <td><label class="automation-toggle"><input type="checkbox" name="monitoring.auto_add" aria-label="Автодобавление сервисов" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td>—</td>
+                    </tr>
+                    <tr data-automation="routes">
+                      <th scope="row">Маршрутизация сервисов</th>
+                      <td><label class="automation-toggle"><input type="checkbox" data-mirror="monitoring.manage_routes" aria-label="Маршрутизация сервисов" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td>—</td>
+                    </tr>
+                    <tr data-automation="startup">
+                      <th scope="row">Автозапуск</th>
+                      <td><label class="automation-toggle"><input type="checkbox" data-mirror="autostart.enabled" aria-label="Автозапуск" disabled><span>—</span></label></td>
+                      <td class="readiness">—</td>
+                      <td>—</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="monitor-note">Доступность показывает готовность компонентов по сохранённым настройкам. Для выключенных функций проверяются зависимости без запуска автоматизации. Для установки или удаления службы откройте <a href="#autostart-config">автозапуск</a>.</p>
+                <h5>Автодобавление сервисов</h5>
+                <div class="field-grid" id="auto-add-options">
+                  <label>Сбоев подряд до добавления<input type="number" name="monitoring.auto_add_threshold" min="1" max="100" required></label>
+                </div>
+                <p class="monitor-note">Считаются последовательные сбои прямого доступа к одному домену при работающем интернете. Для сравнения путей нажмите «Подготовить пути» в <a href="#monitoring-config">разделе «Мониторинг ресурсов → Сервисы»</a>.</p>
+                <p id="auto-add-note" class="monitor-note" role="status"></p>
+                <p id="schedule-result" role="status"></p>
+                <dl class="panel-facts">
+                  <dt>Мониторинг сервисов</dt><dd id="automation-status-summary">—</dd>
+                  <dt>Следующая проверка сервисов</dt><dd id="automation-next-check">—</dd>
+                  <dt>Последняя проверка сервисов</dt><dd id="automation-last-action">—</dd>
+                </dl>
+              </section>
+
+              <section class="form-block" id="vpn-health-config" data-tab="Восстановление VPN">
+                <div class="block-head"><h4>Восстановление VPN</h4></div>
                 <div class="field-grid">
-                  <label class="checkbox-label full-span">
-                    <input name="automation.enabled" type="checkbox" />
-                    Включить фоновую автоматическую проверку и ротацию при недоступности ресурса
-                  </label>
-                  <label>
-                    Интервал автопроверки, сек
-                    <input name="automation.check_interval" type="number" min="1" required />
-                  </label>
-                  <div class="hint-card full-span">
-                    При включённом режиме панель сама запускает проверку по интервалу. Если ресурс
-                    недоступен, автоматически стартует ротация локаций.
+                  <label class="checkbox-label full-span"><input name="vpn_health.enabled" type="checkbox"> Автоматически восстанавливать соединение при подтверждённом сбое</label>
+                  <label class="checkbox-label full-span"><input name="vpn_health.until_success" type="checkbox"> До успешного подключения</label>
+                  <p class="monitor-note full-span" id="vpn-repeat-note" hidden>После неудачного цикла поиск продолжится с заданной паузой, без ограничения числа попыток. Для остановки отключите восстановление и сохраните настройки.</p>
+                  <label>Успешных проверок подряд<input name="vpn_health.confirmation_checks" type="number" min="2" max="5" required></label>
+                  <label>Неудачных циклов до восстановления<input name="vpn_health.failure_threshold" type="number" min="2" max="10" step="1" required></label>
+                  <label>Пауза между попытками, сек<input name="vpn_health.cooldown_seconds" type="number" min="60" max="86400" step="1" required></label>
+                  <label>Задержка после переключения, сек<input name="vpn.switch_delay" type="number" min="1" required></label>
+                  <label>Альтернативных локаций за попытку<input name="vpn_health.max_locations" type="number" min="1" max="10" step="1" required></label>
+                </div>
+                <p id="recovery-mode" class="monitor-note" role="status"></p>
+                <p class="monitor-note">Переподключение требует расписания «Состояние VPN». При ручном отключении VPN или сбое провайдера восстановление приостанавливается.</p>
+                <p>Последняя ротация VPN · <span id="last-rotation-summary">—</span></p>
+                <h5>Перезапуск Proxy0</h5>
+                <div class="field-grid" id="proxy-recovery-options">
+                  <label class="checkbox-label full-span"><input name="diagnostics.repair_proxy" type="checkbox"> Автоматически перезапускать Proxy0 при подтверждённом сбое</label>
+                  <label>Неудачных проверок подряд до перезапуска<input name="diagnostics.proxy_failure_threshold" type="number" min="1" max="10" step="1" required></label>
+                  <label>Пауза между перезапусками Proxy0, сек<input name="diagnostics.proxy_cooldown_seconds" type="number" min="60" max="86400" step="1" required></label>
+                  <label class="checkbox-label full-span"><input name="diagnostics.proxy_until_success" type="checkbox"> Проверять до успешного восстановления Proxy0</label>
+                </div>
+                <p class="monitor-note" id="proxy-repeat-note" hidden>Если туннель не заработал, после паузы панель повторит проверку и перезапуск без нового подсчёта сбоев. Число попыток не ограничено.</p>
+                <p class="monitor-note">Требуется расписание «Состояние сети» и режим Router only или redsocks. Перед каждым перезапуском панель повторно проверяет туннель, провайдера и SOCKS5. Перезапуск прерывает активные соединения.</p>
+                <button type="button" class="ghost" id="check-active-mode" disabled>Проверить текущий режим</button>
+                <p id="active-mode-result" role="status"></p>
+                <p id="vpn-health-status" role="status">Проверка VPN ещё не выполнялась.</p>
+                <p class="monitor-note">Последняя проверка: <span id="vpn-health-checked-at">—</span></p>
+              </section>
+
+              <div id="monitoring-config" class="monitor-pane" data-monitor data-tab="Сервисы" hidden>
+                <section class="form-block" aria-labelledby="monitor-services-title">
+                  <div class="block-head">
+                    <h4 id="monitor-services-title">Доступность сервисов</h4>
+                    <div class="section-actions">
+                      <a href="/logs.html#routes">Результаты по маршрутам →</a>
+                      <button class="ghost small" type="button" id="monitor-configured">Проверить добавленные</button>
+                      <button class="primary small" type="button" id="monitor-check">Проверить сейчас</button>
+                    </div>
                   </div>
-                </div>
-              </section>
+                  <p class="monitor-note" id="monitor-status" role="status">Проверки ещё не выполнялись.</p>
+                  <div class="block-head">
+                    <h5>Сервисы для проверки</h5>
+                    <button class="ghost small" type="button" id="add-service">Добавить сервис</button>
+                  </div>
+                  <div class="resource-editor" id="service-editor"></div>
+                  <h5>Правила проверки</h5>
+                  <div class="field-grid">
+                    <label class="checkbox-label full-span"><input name="monitoring.discovery_enabled" type="checkbox"> Находить и проверять посещаемые домены через AdGuard Home</label>
+                    <label class="checkbox-label full-span"><input name="monitoring.manage_routes" type="checkbox"> Применять маршруты сервисов с режимом «Авто» или выбранным постоянным путём</label>
+                    <label class="checkbox-label full-span"><input name="monitoring.nfqws_auto" type="checkbox"> Разрешить добавление доменов «Авто» в user.list NFQWS2</label>
+                    <div class="full-span route-priority">
+                      <h5 id="route-order-label">Порядок маршрутов для режима «Авто»</h5>
+                      <p class="monitor-note">Первый доступный путь имеет приоритет. Перетащите строку или используйте стрелки.</p>
+                      <input type="hidden" name="monitoring.fallback_order" value="direct,nfqws,vpn">
+                      <ol id="route-order" aria-labelledby="route-order-label"></ol>
+                      <span role="status" id="route-order-status"></span>
+                    </div>
+                    <label class="checkbox-label full-span"><input name="monitoring.repeat_routes" type="checkbox"> Если все маршруты недоступны, повторять с первого после паузы</label>
+                    <label>Пауза перед проверкой NFQWS2, сек<input name="monitoring.nfqws_wait" type="number" min="5" max="3600" required></label>
+                    <label class="checkbox-label full-span"><input name="monitoring.auto_return" type="checkbox"> Возвращать сервисы на более приоритетный маршрут после успешных проверок</label>
+                    <p class="monitor-note full-span">Повтор использует паузу между переключениями. Для него включите применение маршрутов и расписание «Доступность сервисов». Без повтора сохраняются обычные проверки по расписанию. Закреплённые маршруты сохраняются.</p>
+                    <label>Сбоев до переключения<input name="monitoring.failure_threshold" type="number" min="1" max="86400" step="1" required></label>
+                    <label>Успешных циклов до выбора пути<input name="monitoring.recovery_threshold" type="number" min="1" max="86400" step="1" required></label>
+                    <label>Пауза между переключениями, сек<input name="monitoring.hold_seconds" type="number" min="1" max="86400" step="1" required></label>
+                    <label>Таймаут одного запроса, сек<input name="monitoring.timeout_seconds" type="number" min="1" max="60" step="1" required></label>
+                    <label>Таймаут подключения, сек<input name="vpn.connect_timeout" type="number" min="1" required></label>
+                    <label>Ресурсов за цикл<input name="monitoring.max_services" type="number" min="1" max="128" step="1" required></label>
+                  </div>
+                  <p class="monitor-note">Новые домены проверяются в режиме наблюдения. В <a href="#automation-config">автоматизации</a> можно включить добавление после повторных сбоев. Чтобы переключать приложение целиком, добавьте сервис и перечислите его API, видеосерверы и CDN. Главная страница не подтверждает работу всех функций приложения. Сетевой адаптер управляет IPv4; локальные адреса проверяются только текущим путём.</p>
+                </section>
+                <section class="form-block" aria-labelledby="monitor-router-title">
+                  <div class="block-head">
+                    <h4 id="monitor-router-title">Подключение к роутеру и AdGuard Home</h4>
+                    <button class="ghost small" type="button" id="monitor-prepare">Подготовить пути</button>
+                  </div>
+                  <div class="field-grid">
+                    <label>Журнал DNS<input name="monitoring.querylog_path" type="text" required></label>
+                    <label>Конфигурация AdGuard Home<input name="monitoring.adguard_config" type="text" required></label>
+                    <label>Служба AdGuard Home<input name="monitoring.adguard_init" type="text" required></label>
+                    <label>Интерфейс провайдера<input name="monitoring.isp_interface" type="text" required></label>
+                    <label>VPN-интерфейс<input name="monitoring.vpn_interface" type="text" required></label>
+                    <label>LAN-интерфейс<input name="monitoring.lan_interface" type="text" required></label>
+                    <label class="full-span">Действующий список доменов nfqws<input name="monitoring.nfqws_hostlist" type="text" required></label>
+                  </div>
+                </section>
+              </div>
+              <div id="monitor-domains" class="monitor-pane" data-monitor data-tab="Домены" hidden>
+                <section class="form-block" aria-labelledby="nf-title">
+                  <div class="block-head"><h4 id="nf-title">Домены NFQWS2</h4>
+                    <div class="section-actions">
+                      <button class="ghost small" type="button" id="jump-to-discovery">К обнаруженным доменам ↓</button>
+                      <button class="ghost small" type="button" id="nf-audit">Проверить весь список</button>
+                    </div>
+                  </div>
+                  <label class="checkbox-label"><input name="monitoring.nfqws_audit" type="checkbox"> Проверять user.list по расписанию сервисов</label>
+                  <label class="checkbox-label"><input name="monitoring.nfqws_detail" type="checkbox"> При проверке user.list по расписанию уточнять доступность через DNS, TCP, TLS, HTTP и VPN</label>
+                  <p class="monitor-note">Сравниваем главную страницу по HTTPS напрямую и через NFQWS. Учитываем ручные записи, кроме исключений из exclude.list. По расписанию проверяем домены порциями по лимиту ресурсов за цикл. Проверка списка ничего не удаляет.</p>
+                  <p class="monitor-note">«Уточнить доступность» сравнивает три пути и проверяет DNS через 127.0.0.1 и серверы из настроек диагностики. Для фоновой диагностики включите расписание сервисов и проверку user.list.</p>
+                  <p id="nf-status" class="monitor-note" role="status">Замеров пока нет.</p>
+                  <div class="field-grid" id="nf-filters" hidden>
+                    <label>Домен<input id="nf-search" type="search" placeholder="Поиск по домену"></label>
+                    <label>Результат<select id="nf-filter"><option value="">Все результаты</option><option>Доступен напрямую</option><option>Помогает NFQWS</option><option>Нужна проверка URL</option><option>Нет сравнения</option><option>Работает через NFQWS</option><option>Только через VPN</option><option>Возможен служебный домен</option><option>Нет доступа по трём путям</option><option>Недостаточно данных</option></select></label>
+                  </div>
+                  <div class="domain-toolbar" id="nf-bulk" hidden>
+                    <label class="checkbox-label"><input type="checkbox" id="nf-all"> Выбрать по фильтру</label>
+                    <button class="ghost small" id="nf-details" type="button" disabled>Уточнить доступность</button>
+                    <button class="ghost small" id="nf-clear" type="button" hidden>Снять выбор</button>
+                  </div>
+                  <div id="nf-results" style="overflow-x:auto"></div>
+                </section>
+                <section class="form-block" aria-labelledby="monitor-domains-title">
+                  <div class="block-head">
+                    <h4 id="monitor-domains-title">Обнаруженные домены</h4>
+                    <button class="ghost small" type="button" id="monitor-discover">Обновить список</button>
+                  </div>
+                  <input type="hidden" name="monitoring.excluded_domains" id="domain-exclusions">
+                  <div class="domain-toolbar">
+                    <div class="domain-filters" role="group" aria-label="Список доменов">
+                      <button type="button" class="ghost small" data-domains="new" aria-pressed="true">Новые</button>
+                      <button type="button" class="ghost small" data-domains="added" aria-pressed="false">Добавленные</button>
+                      <button type="button" class="ghost small" data-domains="excluded" aria-pressed="false">Исключённые</button>
+                    </div>
+                    <input type="search" id="domain-search" placeholder="Домен или сервис" aria-label="Поиск по домену или сервису">
+                  </div>
+                  <p class="monitor-note">«Проверить» сравнивает доступ к главной странице по HTTPS. «В мониторинг» добавляет домен в «Сервисы для проверки». По умолчанию включено только наблюдение без смены маршрута.</p>
+                  <p class="monitor-note" id="domain-hint"></p>
+                  <p id="domain-feedback" role="status"></p>
+                  <div id="monitor-discovery" class="monitor-discovery"></div>
+                </section>
+              </div>
+              <div id="monitor-ips" class="monitor-pane" data-monitor data-tab="IP-адреса" hidden>
+                <section class="form-block" aria-labelledby="ip-monitor-title">
+                  <div class="block-head">
+                    <h4 id="ip-monitor-title">IP-адреса и подсети</h4>
+                    <div class="section-actions">
+                      <a href="#nfqueue-config-section">Настроить списки панели →</a>
+                      <button class="ghost small" id="ip-refresh" type="button">Обновить</button>
+                    </div>
+                  </div>
+                  <div class="field-grid">
+                    <label>Поиск<input type="search" id="ip-search" placeholder="IP, подсеть или домен"></label>
+                    <label>Показать<select id="ip-view">
+                      <option value="lists">Все записи списков</option>
+                      <option value="include_ips">Для обработки</option>
+                      <option value="exclude_ips">Исключения</option>
+                      <option value="dns">Из ответов AdGuard Home</option>
+                    </select></label>
+                  </div>
+                  <p class="monitor-note" role="status" id="ip-summary"></p>
+                  <div id="ip-table"></div>
+                  <p class="monitor-note" id="ip-note">Совпадения по IPv4 из недавних DNS-ответов. Один IP может обслуживать несколько доменов. Наличие записи в списке не подтверждает фактический маршрут.</p>
+                  <p class="monitor-note" id="ip-sources"></p>
+                </section>
+              </div>
 
-              <section class="form-block">
-                <div class="block-head">
-                  <h4>Проверка ресурса</h4>
-                </div>
-                <div class="field-grid">
-                  <label>
-                    URL для проверки
-                    <input name="vpn.test_url" type="url" required />
-                  </label>
-                  <label>
-                    Ожидаемый текст
-                    <input name="vpn.expected_text" type="text" required />
-                  </label>
-                  <label>
-                    Количество локаций
-                    <input name="vpn.top_count" type="number" min="1" required />
-                  </label>
-                  <label>
-                    Таймаут запроса
-                    <input name="vpn.timeout" type="number" min="1" required />
-                  </label>
-                  <label>
-                    Таймаут подключения
-                    <input name="vpn.connect_timeout" type="number" min="1" required />
-                  </label>
-                  <label>
-                    Повторные проверки
-                    <input name="vpn.check_retries" type="number" min="1" required />
-                  </label>
-                  <label>
-                    Задержка между проверками
-                    <input name="vpn.check_retry_delay" type="number" min="1" required />
-                  </label>
-                  <label>
-                    Задержка после переключения
-                    <input name="vpn.switch_delay" type="number" min="1" required />
-                  </label>
-                </div>
-              </section>
-
-              <section class="form-block">
+              <section class="form-block" id="panel-config" data-tab="Панель">
                 <div class="block-head">
                   <h4>Параметры панели</h4>
                 </div>
@@ -167,7 +333,7 @@
                 </div>
               </section>
 
-              <section class="form-block">
+              <section class="form-block" id="cli-config" data-tab="VPN CLI">
                 <div class="block-head">
                   <h4>Настройки adguardvpn-cli</h4>
                 </div>
@@ -187,15 +353,19 @@
                 </div>
               </section>
 
-              <section class="form-block">
+              <section class="form-block" id="routing-mode-config" data-tab="Маршрутизация">
                 <div class="block-head">
-                  <h4 id="routing-mode-title">Режим маршрутизации</h4>
+                  <h4>Маршрутизация</h4>
                   <div class="section-actions">
                     <button class="ghost small" type="button" id="transparent-proxy-refresh-status">Статус</button>
                     <button class="ghost small" type="button" id="transparent-proxy-sync">Синхронизировать</button>
                     <button class="ghost small" type="button" id="transparent-proxy-stop">Остановить</button>
                   </div>
                 </div>
+                <dl class="panel-facts">
+                  <dt id="routing-mode-title">Режим маршрутизации</dt><dd id="transparent-proxy-summary">—</dd>
+                  <dt>Последнее действие</dt><dd id="transparent-proxy-last-action">—</dd>
+                </dl>
                 <div class="field-grid">
                   <label class="full-span">
                     Режим маршрутизации
@@ -206,6 +376,7 @@
                       <option value="nfqueue">NFQUEUE / nfqws</option>
                     </select>
                   </label>
+                  <p class="full-span monitor-note" id="routing-check-info"></p>
                   <label>
                     Тип upstream proxy
                     <select name="transparent_proxy.proxy_type">
@@ -378,12 +549,12 @@
                   <label class="full-span">Исключения доменов<textarea name="nfqueue.exclude_domains" rows="4"></textarea></label>
                   <label class="full-span">Каталог списков панели<input name="nfqueue.lists_dir" type="text" required /></label>
                   <label class="checkbox-label full-span"><input name="nfqueue.allow_existing_service" type="checkbox" />Разрешить параллельную работу с обнаруженным сервисом nfqws</label>
-                  <div class="hint-card full-span">Панель использует собственную очередь и не изменяет файлы установленного nfqws. Перед применением сравниваются стандартные и указанные в конфигурации списки nfqws/nfqws2; совпадения и конфликты выводятся ниже. Аппаратное/flow offloading на роутере может обходить netfilter и NFQUEUE.</div>
+                  <div class="hint-card full-span">Этот режим использует собственную очередь. Запись в user.list отдельно разрешается в мониторинге сервисов. Перед применением сравниваются стандартные и указанные в конфигурации списки nfqws/nfqws2; совпадения и конфликты выводятся ниже. Аппаратное/flow offloading на роутере может обходить netfilter и NFQUEUE.</div>
                 </div>
                 <pre id="nfqueue-output" class="console compact-console">Проверка nfqws ещё не выполнялась.</pre>
               </section>
 
-              <section class="form-block">
+              <section class="form-block" id="autostart-config" data-tab="Автозапуск">
                 <div class="block-head">
                   <h4>Автозапуск на Keenetic / Entware</h4>
                   <div class="section-actions">
@@ -430,10 +601,18 @@
                 <pre id="autostart-output" class="console compact-console">Статус автозапуска ещё не загружен.</pre>
               </section>
 
-              <section class="form-block">
+              <section class="form-block" id="files-config" data-tab="Файлы">
                 <div class="block-head">
                   <h4>Служебные файлы</h4>
                 </div>
+                <div class="net-row">
+                  <h5>Запуск ротации из консоли и cron</h5>
+                  <button type="button" class="ghost small" id="generate-script" disabled>Проверка скрипта…</button>
+                </div>
+                <p class="net-note">Панель управляет VPN напрямую. Для запуска из консоли или cron скрипт вызывает команду <code>rotate</code> той же Go-программы. Создание и пересборка обновляют также файлы прокси по сохранённым настройкам.</p>
+                <p id="script-status" role="status" class="net-note"></p>
+                <pre id="script-output" class="console compact-console" tabindex="0">Загрузка скрипта…</pre>
+                <h5>Пути к файлам</h5>
                 <div class="field-grid">
                   <label>
                     Lock-файл
@@ -458,7 +637,7 @@
                 </div>
               </section>
 
-              <section class="form-block">
+              <section class="form-block" id="logging-config" data-tab="Логирование">
                 <div class="block-head">
                   <h4>Логирование</h4>
                 </div>
@@ -482,11 +661,12 @@
                 </div>
               </section>
 
-              <section class="form-block" id="resources-config">
+              <section class="form-block" id="resources-config" data-tab="Боковое меню">
                 <div class="block-head">
-                  <h4>Ресурсы для бокового меню</h4>
+                  <h4>Боковое меню</h4>
                   <button class="ghost small" type="button" id="add-resource">Добавить ссылку</button>
                 </div>
+                <p class="monitor-note">Ссылки отображаются в боковом меню. Проверки настраиваются отдельно в разделе <a href="#monitoring-config">«Мониторинг ресурсов → Сервисы»</a>.</p>
                 <div class="resource-editor" id="resource-editor"></div>
               </section>
 
@@ -497,36 +677,8 @@
 
             <aside class="config-aside">
               <section class="side-card">
-                <span class="meta-label">Путь к config.json</span>
-                <strong id="config-path">-</strong>
-              </section>
-              <section class="side-card">
-                <span class="meta-label">URL панели</span>
-                <strong id="aside-panel-url">-</strong>
-              </section>
-              <section class="side-card">
-                <span class="meta-label">Количество ресурсов</span>
-                <strong id="aside-resource-count">-</strong>
-              </section>
-              <section class="side-card">
-                <span class="meta-label">Авто-режим</span>
-                <strong id="automation-status-summary">Нет данных</strong>
-              </section>
-              <section class="side-card">
-                <span class="meta-label">Следующая автопроверка</span>
-                <strong id="automation-next-check">Нет данных</strong>
-              </section>
-              <section class="side-card">
-                <span class="meta-label">Последний авто-цикл</span>
-                <strong id="automation-last-action">Нет данных</strong>
-              </section>
-              <section class="side-card">
-                <span class="meta-label">Последний автозапуск</span>
-                <strong id="autostart-last-action">Нет данных</strong>
-              </section>
-              <section class="side-card">
                 <span class="meta-label">Результат операции</span>
-                <pre id="action-output" class="console compact-console">Ожидание действий.</pre>
+                <pre id="action-output" role="status" class="console compact-console">Ожидание действий.</pre>
               </section>
             </aside>
           </form>

@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 var knownNFQWSLists = map[string]string{
@@ -182,7 +181,7 @@ func nfqueueStatus(c M) M {
 	pid, running := 0, false
 	if b, err := os.ReadFile(localPath(fmt.Sprint(n["pid_file"]))); err == nil {
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-		running = pid > 0 && syscall.Kill(pid, 0) == nil
+		running = processAlive(pid)
 	}
 	return M{"installed": binErr == nil, "binary": bin, "binary_path": binPath, "running": running, "pid": pid, "queue_num": integer(c, "nfqueue", "queue_num"), "existing_service": existingService, "sources": sources, "panel_lists": panel, "existing_lists": existing, "overlaps": overlaps, "warnings": warnings, "checked_at": now()}
 }
@@ -233,7 +232,7 @@ func renderNFQueue(c M) (string, string, M, error) {
 	var a, s strings.Builder
 	a.WriteString("#!/opt/bin/sh\nset -eu\nIPT=" + shellQuote(ipt) + "\nNFQWS=" + shellQuote(resolvedBinary) + "\nPIDFILE=" + shellQuote(pid) + "\n")
 	a.WriteString("command -v \"$NFQWS\" >/dev/null 2>&1 || { echo \"nfqws not found: $NFQWS\" >&2; exit 1; }\n")
-	a.WriteString("if [ -f \"$PIDFILE\" ] && kill -0 \"$(cat \"$PIDFILE\")\" 2>/dev/null; then kill \"$(cat \"$PIDFILE\")\" 2>/dev/null || true; sleep 1; fi\nmkdir -p \"$(dirname \"$PIDFILE\")\"\n")
+	a.WriteString("if [ \"${1:-}\" != rules-only ]; then\nif [ -f \"$PIDFILE\" ] && kill -0 \"$(cat \"$PIDFILE\")\" 2>/dev/null; then kill \"$(cat \"$PIDFILE\")\" 2>/dev/null || true; sleep 1; fi\nmkdir -p \"$(dirname \"$PIDFILE\")\"\nfi\n")
 	args := []string{"--daemon", "--pidfile=" + pid, fmt.Sprintf("--qnum=%d", qnum)}
 	hasDomains := len(normalizedListValues(n["include_domains"], true)) > 0
 	hasIPs := len(normalizedListValues(n["include_ips"], false)) > 0
@@ -301,7 +300,7 @@ func renderNFQueue(c M) (string, string, M, error) {
 		}
 	}
 	a.WriteString(fmt.Sprintf("$IPT -t mangle -C POSTROUTING -j %s 2>/dev/null || $IPT -t mangle -A POSTROUTING -j %s\n", shellQuote(chain), shellQuote(chain)))
-	a.WriteString(daemon.String())
+	a.WriteString("if [ \"${1:-}\" != rules-only ]; then\n" + daemon.String() + "fi\n")
 	s.WriteString("#!/opt/bin/sh\nset +e\nIPT=" + shellQuote(ipt) + "\nPIDFILE=" + shellQuote(pid) + "\n")
 	s.WriteString(fmt.Sprintf("while $IPT -t mangle -D POSTROUTING -j %s 2>/dev/null; do :; done\n$IPT -t mangle -F %s 2>/dev/null || true\n$IPT -t mangle -X %s 2>/dev/null || true\n", shellQuote(chain), shellQuote(chain), shellQuote(chain)))
 	s.WriteString("if [ -f \"$PIDFILE\" ]; then kill \"$(cat \"$PIDFILE\")\" 2>/dev/null || true; rm -f \"$PIDFILE\"; fi\n")

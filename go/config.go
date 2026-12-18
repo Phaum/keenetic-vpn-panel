@@ -56,10 +56,67 @@ func integer(c M, sec, key string) int {
 func boolean(c M, sec, key string) bool { v := section(c, sec)[key]; b, ok := v.(bool); return ok && b }
 
 func defaultConfig() M {
-	c := M{"panel": M{"host": "127.0.0.1", "port": 8088, "script_runner": "sh", "source_script": "sctipt_test_location.txt", "generated_script": "generated/adguardvpn-rotate.sh"}, "vpn": M{"test_url": "https://example.com/", "expected_text": "Example Domain", "top_count": 10, "timeout": 15, "connect_timeout": 8, "check_retries": 3, "check_retry_delay": 5, "switch_delay": 10}, "adguardvpn": M{"cli_command": "adguardvpn-cli", "command_timeout": 30, "locations_limit": 20}, "automation": M{"enabled": false, "check_interval": 600}, "autostart": M{"enabled": false, "service_name": "keenetic-vpn-panel", "app_dir": "/opt/share/keenetic-vpn-panel/go", "binary_path": "/opt/share/keenetic-vpn-panel/go/keenetic-vpn-panel", "log_file": "/opt/var/log/keenetic-vpn-panel.log", "pid_file": "/opt/var/run/keenetic-vpn-panel.pid", "start_script_path": "/opt/share/keenetic-vpn-panel/go/deploy/entware/start_vpn_panel.sh", "init_script_path": "/opt/etc/init.d/S99keenetic-vpn-panel"}, "logging": M{"debug_enabled": false, "debug_log_file": "/opt/var/log/adguardvpn-rotate.debug.log", "debug_max_bytes": 262144, "debug_backup_count": 2}, "paths": M{"lock_file": "/opt/tmp/adguardvpn-switch.lock", "log_file": "/opt/var/log/adguardvpn-rotate.log", "good_file": "/opt/tmp/adguardvpn-good-location.txt", "tmp_file": "/opt/tmp/adguardvpn-locations.txt", "body_file": "/opt/tmp/adguardvpn-check-body.txt"}, "resources": M{"links": []any{}}, "transparent_proxy": M{"mode": "router-only", "enabled": false, "proxy_type": "auto", "proxy_host": "127.0.0.1", "proxy_port": 1080, "listen_ip": "0.0.0.0", "listen_port": 12345, "redsocks_bin": "redsocks", "redsocks_pid_file": "generated/redsocks.pid", "redsocks_config_path": "generated/redsocks.conf", "udp_enabled": true, "udp_listen_port": 12346, "udp_route_table": 247, "udp_fwmark": 247, "udp_rule_priority": 12470, "dns_proxy_enabled": true, "dns_proxy_listen_port": 10053, "dns_upstream_ip": "1.1.1.1", "dns_upstream_port": 53, "iptables_path": "iptables", "chain_name": "KVPN_REDSOCKS", "target_subnets": "192.168.1.0/24", "bypass_subnets": "0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4", "destination_subnets": "", "destination_domains": "", "ipset_path": "ipset", "destination_subnet_set": "KVPN_DST_NET", "destination_domain_set": "KVPN_DST_DNS", "dnsmasq_ipset_config_path": "generated/dnsmasq-ipset-kvpn.conf", "dnsmasq_restart_command": "", "ip_path": "ip", "tun_interface": "auto", "tun_route_table": 246, "tun_fwmark": 246, "tun_rule_priority": 12460, "dns_hijack_enabled": true, "dns_hijack_port": 53, "rules_script_path": "generated/apply-transparent-proxy.sh", "stop_script_path": "generated/remove-transparent-proxy.sh"}}
+	c := M{"panel": M{"host": "127.0.0.1", "port": 8088, "script_runner": "sh", "source_script": "sctipt_test_location.txt", "generated_script": "generated/adguardvpn-rotate.sh"}, "vpn": M{"top_count": 10, "connect_timeout": 8, "switch_delay": 10}, "adguardvpn": M{"cli_command": "adguardvpn-cli", "command_timeout": 30, "locations_limit": 20}, "automation": M{"enabled": false, "check_interval": 600}, "autostart": M{"enabled": false, "service_name": "keenetic-vpn-panel", "app_dir": "/opt/share/keenetic-vpn-panel/go", "binary_path": "/opt/share/keenetic-vpn-panel/go/keenetic-vpn-panel", "log_file": "/opt/var/log/keenetic-vpn-panel.log", "pid_file": "/opt/var/run/keenetic-vpn-panel.pid", "start_script_path": "/opt/share/keenetic-vpn-panel/go/deploy/entware/start_vpn_panel.sh", "init_script_path": "/opt/etc/init.d/S99keenetic-vpn-panel"}, "logging": M{"debug_enabled": false, "debug_log_file": "/opt/var/log/adguardvpn-rotate.debug.log", "debug_max_bytes": 262144, "debug_backup_count": 2}, "paths": M{"lock_file": "/opt/tmp/adguardvpn-switch.lock", "log_file": "/opt/var/log/adguardvpn-rotate.log", "good_file": "/opt/tmp/adguardvpn-good-location.txt", "tmp_file": "/opt/tmp/adguardvpn-locations.txt", "body_file": "/opt/tmp/adguardvpn-check-body.txt"}, "resources": M{"links": []any{}}, "transparent_proxy": M{"mode": "router-only", "enabled": false, "proxy_type": "auto", "proxy_host": "127.0.0.1", "proxy_port": 1080, "listen_ip": "0.0.0.0", "listen_port": 12345, "redsocks_bin": "redsocks", "redsocks_pid_file": "generated/redsocks.pid", "redsocks_config_path": "generated/redsocks.conf", "udp_enabled": true, "udp_listen_port": 12346, "udp_route_table": 247, "udp_fwmark": 247, "udp_rule_priority": 12470, "dns_proxy_enabled": true, "dns_proxy_listen_port": 10053, "dns_upstream_ip": "1.1.1.1", "dns_upstream_port": 53, "iptables_path": "iptables", "chain_name": "KVPN_REDSOCKS", "target_subnets": "192.168.1.0/24", "bypass_subnets": "0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4", "destination_subnets": "", "destination_domains": "", "ipset_path": "ipset", "destination_subnet_set": "KVPN_DST_NET", "destination_domain_set": "KVPN_DST_DNS", "dnsmasq_ipset_config_path": "generated/dnsmasq-ipset-kvpn.conf", "dnsmasq_restart_command": "", "ip_path": "ip", "tun_interface": "auto", "tun_route_table": 246, "tun_fwmark": 246, "tun_rule_priority": 12460, "dns_hijack_enabled": true, "dns_hijack_port": 53, "rules_script_path": "generated/apply-transparent-proxy.sh", "stop_script_path": "generated/remove-transparent-proxy.sh"}}
 	c["nfqueue"] = M{"binary_path": "auto", "queue_num": 210, "chain_name": "KVPN_NFQWS", "tcp_ports": "80,443", "udp_ports": "443", "tcp_args": "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-fooling=badseq", "udp_args": "--dpi-desync=fake --dpi-desync-repeats=6", "extra_args": "", "pid_file": "generated/nfqws.pid", "include_ips": "", "exclude_ips": "", "include_domains": "", "exclude_domains": "", "lists_dir": "generated/nfqueue", "allow_existing_service": false}
+	c["diagnostics"] = diagnosticsDefaults()
+	c["monitoring"] = monitorDefaults()
+	section(c, "monitoring")["services"] = []any{}
+	c["vpn_health"] = vpnHealthDefaults()
 	return c
 }
+
+// Older files used the same rows for the sidebar and monitoring.
+// An explicit services array, even when empty, always wins.
+func configWithDefaults(input M) M {
+	c := splitServices(input)
+	migrateControlURL(c)
+	return c
+}
+func splitServices(input M) M {
+	c := merge(defaultConfig(), input)
+	// Older panels only ran recovery when both switches were on.
+	health := section(c, "vpn_health")
+	raw, _ := input["vpn_health"].(M)
+	if _, explicit := raw["scheduled"]; !explicit {
+		health["scheduled"] = boolean(c, "automation", "enabled") && boolean(c, "vpn_health", "enabled")
+	}
+	monitoring, _ := input["monitoring"].(M)
+	if _, exists := monitoring["services"]; exists {
+		return c
+	}
+	resources := section(c, "resources")
+	links, ok := resources["links"].([]any)
+	if !ok {
+		return c
+	}
+	clean := make([]any, 0, len(links))
+	services := make([]any, 0, len(links))
+	for _, entry := range links {
+		link, ok := entry.(M)
+		if !ok {
+			clean = append(clean, entry)
+			continue
+		}
+		sidebar, service := M{}, M{}
+		for key, value := range link {
+			switch key {
+			case "name", "url":
+				sidebar[key] = value
+				service[key] = value
+			case "monitor", "policy", "domains", "check_urls", "expected_text":
+				service[key] = value
+			default:
+				sidebar[key] = value
+			}
+		}
+		clean = append(clean, sidebar)
+		services = append(services, service)
+	}
+	resources["links"] = clean
+	section(c, "monitoring")["services"] = services
+	return c
+}
+
 func loadConfig() (M, error) {
 	b, e := os.ReadFile(configPath)
 	if os.IsNotExist(e) {
@@ -77,23 +134,21 @@ func loadConfig() (M, error) {
 	if e = json.Unmarshal(b, &c); e != nil {
 		return nil, e
 	}
-	merged := merge(defaultConfig(), c)
+	merged := configWithDefaults(c)
 	if _, exists := merged["setup"]; !exists {
 		merged["setup"] = M{"completed": false, "completed_at": nil}
 	}
 	return merged, nil
 }
 func saveConfig(c M) error {
+	monitorRouteMu.Lock()
+	defer monitorRouteMu.Unlock()
 	b, e := json.MarshalIndent(c, "", "  ")
 	if e != nil {
 		return e
 	}
 	b = append(b, '\n')
-	tmp := configPath + ".tmp"
-	if e = os.WriteFile(tmp, b, 0644); e != nil {
-		return e
-	}
-	return os.Rename(tmp, configPath)
+	return replaceConfig(b)
 }
 
 func migrateConfig(source string) (M, error) {
@@ -105,7 +160,7 @@ func migrateConfig(source string) (M, error) {
 	if err = json.Unmarshal(b, &legacy); err != nil {
 		return nil, fmt.Errorf("legacy config is invalid: %w", err)
 	}
-	migrated := merge(defaultConfig(), legacy)
+	migrated := configWithDefaults(legacy)
 	a := section(migrated, "autostart")
 	a["app_dir"] = baseDir
 	a["binary_path"] = filepath.Join(baseDir, "keenetic-vpn-panel")
@@ -203,7 +258,14 @@ func normalizePorts(v any, field string) (string, error) {
 }
 func validateConfig(input M) (M, error) {
 	c := merge(defaultConfig(), input)
-	required := [][2]string{{"panel", "host"}, {"panel", "script_runner"}, {"panel", "source_script"}, {"panel", "generated_script"}, {"vpn", "test_url"}, {"vpn", "expected_text"}, {"adguardvpn", "cli_command"}, {"paths", "lock_file"}, {"paths", "log_file"}, {"paths", "good_file"}, {"logging", "debug_log_file"}, {"autostart", "service_name"}, {"autostart", "app_dir"}, {"autostart", "log_file"}, {"autostart", "pid_file"}, {"autostart", "start_script_path"}, {"autostart", "init_script_path"}}
+	migrateControlURL(c)
+	if _, ok := section(c, "automation")["enabled"].(bool); !ok {
+		return nil, errors.New("automation.enabled must be boolean")
+	}
+	if interval, err := strconv.Atoi(fmt.Sprint(section(c, "automation")["check_interval"])); err != nil || interval < 1 || interval > 86400 {
+		return nil, errors.New("automation.check_interval must be an integer from 1 to 86400")
+	}
+	required := [][2]string{{"panel", "host"}, {"panel", "script_runner"}, {"panel", "source_script"}, {"panel", "generated_script"}, {"adguardvpn", "cli_command"}, {"paths", "lock_file"}, {"paths", "log_file"}, {"paths", "good_file"}, {"logging", "debug_log_file"}, {"autostart", "service_name"}, {"autostart", "app_dir"}, {"autostart", "log_file"}, {"autostart", "pid_file"}, {"autostart", "start_script_path"}, {"autostart", "init_script_path"}}
 	for _, p := range required {
 		v := str(c, p[0], p[1])
 		if v == "" {
@@ -211,7 +273,7 @@ func validateConfig(input M) (M, error) {
 		}
 		section(c, p[0])[p[1]] = v
 	}
-	ints := [][2]string{{"panel", "port"}, {"vpn", "top_count"}, {"vpn", "timeout"}, {"vpn", "connect_timeout"}, {"vpn", "check_retries"}, {"vpn", "check_retry_delay"}, {"vpn", "switch_delay"}, {"adguardvpn", "command_timeout"}, {"adguardvpn", "locations_limit"}, {"automation", "check_interval"}, {"logging", "debug_max_bytes"}, {"logging", "debug_backup_count"}, {"transparent_proxy", "proxy_port"}, {"transparent_proxy", "listen_port"}, {"transparent_proxy", "udp_listen_port"}, {"transparent_proxy", "udp_route_table"}, {"transparent_proxy", "udp_fwmark"}, {"transparent_proxy", "udp_rule_priority"}, {"transparent_proxy", "dns_proxy_listen_port"}, {"transparent_proxy", "dns_upstream_port"}, {"transparent_proxy", "tun_route_table"}, {"transparent_proxy", "tun_fwmark"}, {"transparent_proxy", "tun_rule_priority"}, {"transparent_proxy", "dns_hijack_port"}, {"nfqueue", "queue_num"}}
+	ints := [][2]string{{"panel", "port"}, {"vpn", "top_count"}, {"vpn", "connect_timeout"}, {"vpn", "switch_delay"}, {"adguardvpn", "command_timeout"}, {"adguardvpn", "locations_limit"}, {"automation", "check_interval"}, {"logging", "debug_max_bytes"}, {"logging", "debug_backup_count"}, {"transparent_proxy", "proxy_port"}, {"transparent_proxy", "listen_port"}, {"transparent_proxy", "udp_listen_port"}, {"transparent_proxy", "udp_route_table"}, {"transparent_proxy", "udp_fwmark"}, {"transparent_proxy", "udp_rule_priority"}, {"transparent_proxy", "dns_proxy_listen_port"}, {"transparent_proxy", "dns_upstream_port"}, {"transparent_proxy", "tun_route_table"}, {"transparent_proxy", "tun_fwmark"}, {"transparent_proxy", "tun_rule_priority"}, {"transparent_proxy", "dns_hijack_port"}, {"nfqueue", "queue_num"}}
 	for _, p := range ints {
 		n := integer(c, p[0], p[1])
 		if n <= 0 {
@@ -310,6 +372,15 @@ func validateConfig(input M) (M, error) {
 		if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			return nil, fmt.Errorf("Resource #%d url must be a valid http/https address", i+1)
 		}
+	}
+	if e := validateDiagnostics(c); e != nil {
+		return nil, e
+	}
+	if e := validateMonitoring(c); e != nil {
+		return nil, e
+	}
+	if e := validateVPNHealth(c); e != nil {
+		return nil, e
 	}
 	return c, nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ func renderRedsocksScripts(c M) (string, string) {
 	conf, pid, bin := localPath(fmt.Sprint(t["redsocks_config_path"])), localPath(fmt.Sprint(t["redsocks_pid_file"])), fmt.Sprint(t["redsocks_bin"])
 	var a, s strings.Builder
 	a.WriteString("#!/opt/bin/sh\nset -eu\nIPT=" + shellQuote(ipt) + "\nIP=" + shellQuote(ip) + "\nREDSOCKS=" + shellQuote(bin) + "\nCONF=" + shellQuote(conf) + "\nPIDFILE=" + shellQuote(pid) + "\n")
-	a.WriteString("command -v \"$REDSOCKS\" >/dev/null 2>&1 || { echo \"redsocks not found: $REDSOCKS\" >&2; exit 1; }\nif [ -f \"$PIDFILE\" ]; then kill \"$(cat \"$PIDFILE\")\" 2>/dev/null || true; rm -f \"$PIDFILE\"; fi\n\"$REDSOCKS\" -t -c \"$CONF\"\n\"$REDSOCKS\" -c \"$CONF\" -p \"$PIDFILE\"\n")
+	a.WriteString("command -v \"$REDSOCKS\" >/dev/null 2>&1 || { echo \"redsocks not found: $REDSOCKS\" >&2; exit 1; }\nif [ \"${1:-}\" != rules-only ]; then\nif [ -f \"$PIDFILE\" ]; then kill \"$(cat \"$PIDFILE\")\" 2>/dev/null || true; rm -f \"$PIDFILE\"; fi\n\"$REDSOCKS\" -t -c \"$CONF\"\n\"$REDSOCKS\" -c \"$CONF\" -p \"$PIDFILE\"\nfi\n")
 	a.WriteString(fmt.Sprintf("$IPT -t nat -N %s 2>/dev/null || true\n$IPT -t nat -F %s\n", shellQuote(chain), shellQuote(chain)))
 	for _, bypass := range csv(t["bypass_subnets"]) {
 		a.WriteString(fmt.Sprintf("$IPT -t nat -A %s -d %s -j RETURN\n", shellQuote(chain), shellQuote(bypass)))
@@ -71,4 +72,14 @@ func renderRedsocksScripts(c M) (string, string) {
 	s.WriteString(fmt.Sprintf("while $IP rule del priority %d 2>/dev/null; do :; done\n$IP route flush table %d 2>/dev/null || true\n", integer(c, "transparent_proxy", "udp_rule_priority"), integer(c, "transparent_proxy", "udp_route_table")))
 	s.WriteString("if [ -f \"$PIDFILE\" ]; then kill \"$(cat \"$PIDFILE\")\" 2>/dev/null || true; rm -f \"$PIDFILE\"; fi\n")
 	return a.String(), s.String()
+}
+
+func redsocksRules(c M, table, proto, chain string) bool {
+	targets := csv(section(c, "transparent_proxy")["target_subnets"])
+	for _, target := range targets {
+		if exec.Command(str(c, "transparent_proxy", "iptables_path"), "-t", table, "-C", "PREROUTING", "-s", target, "-p", proto, "-j", chain).Run() != nil {
+			return false
+		}
+	}
+	return len(targets) > 0
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,9 @@ func TestConfigEndpoint(t *testing.T) {
 }
 
 func TestScheduleRestartUsesEntwareInitScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX init-script fixture; exercised by the Linux test suite")
+	}
 	tmp := t.TempDir()
 	marker := filepath.Join(tmp, "restarted")
 	initPath := filepath.Join(tmp, "S99panel")
@@ -119,6 +123,9 @@ func TestCLIInstallationStatusMissingBinary(t *testing.T) {
 }
 
 func TestCLIInstallationStatusInstalledBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture; exercised by the Linux test suite")
+	}
 	tmp := t.TempDir()
 	cli := filepath.Join(tmp, "adguardvpn-cli")
 	if err := os.WriteFile(cli, []byte("#!/bin/sh\necho 'AdGuard VPN CLI 1.7.12'\n"), 0o755); err != nil {

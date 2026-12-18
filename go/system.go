@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
@@ -33,7 +32,7 @@ func generateArtifacts(c M) M {
 	if i, x := os.Stat(p); x == nil {
 		size = i.Size()
 	}
-	r := M{"script_path": p, "generated_at": now(), "size": size, "transparent_proxy": proxy, "success": e == nil}
+	r := M{"script_path": p, "generated_at": now(), "size": size, "transparent_proxy": proxy, "success": e == nil && proxy["success"] == true}
 	if e != nil {
 		r["error"] = e.Error()
 	}
@@ -94,7 +93,12 @@ func proxyStatus(c M, vpn M) M {
 	if mode == "transparent-redsocks" {
 		table = "nat"
 	}
-	rulesInstalled := exec.Command(fmt.Sprint(t["iptables_path"]), "-t", table, "-C", parent, "-j", chain).Run() == nil
+	var rulesInstalled bool
+	if mode == "transparent-redsocks" {
+		rulesInstalled = redsocksRules(c, "nat", "tcp", chain)
+	} else {
+		rulesInstalled = exec.Command(fmt.Sprint(t["iptables_path"]), "-t", table, "-C", parent, "-j", chain).Run() == nil
+	}
 	available := true
 	if _, err := exec.LookPath(fmt.Sprint(t["iptables_path"])); err != nil {
 		available = false
@@ -125,10 +129,10 @@ func proxyStatus(c M, vpn M) M {
 		pid, processRunning := 0, false
 		if b, err := os.ReadFile(localPath(fmt.Sprint(t["redsocks_pid_file"]))); err == nil {
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
-			processRunning = pid > 0 && syscall.Kill(pid, 0) == nil
+			processRunning = processAlive(pid)
 		}
 		running = rulesInstalled && processRunning
-		extra = M{"redsocks_available": redsocksErr == nil, "redsocks_running": processRunning, "redsocks_pid": pid, "udp_enabled": t["udp_enabled"], "dns_proxy_enabled": t["dns_proxy_enabled"], "udp_rules_installed": !boolean(c, "transparent_proxy", "udp_enabled") || exec.Command(fmt.Sprint(t["iptables_path"]), "-t", "mangle", "-C", "PREROUTING", "-j", chain+"_UDP").Run() == nil, "dns_rules_installed": !boolean(c, "transparent_proxy", "dns_proxy_enabled") || exec.Command(fmt.Sprint(t["iptables_path"]), "-t", "nat", "-C", "PREROUTING", "-j", chain+"_DNS").Run() == nil}
+		extra = M{"redsocks_available": redsocksErr == nil, "redsocks_running": processRunning, "redsocks_pid": pid, "udp_enabled": t["udp_enabled"], "dns_proxy_enabled": t["dns_proxy_enabled"], "udp_rules_installed": !boolean(c, "transparent_proxy", "udp_enabled") || redsocksRules(c, "mangle", "udp", chain+"_UDP"), "dns_rules_installed": !boolean(c, "transparent_proxy", "dns_proxy_enabled") || exec.Command(fmt.Sprint(t["iptables_path"]), "-t", "nat", "-C", "PREROUTING", "-j", chain+"_DNS").Run() == nil}
 	}
 	applyPath, stopPath := localPath(fmt.Sprint(t["rules_script_path"])), localPath(fmt.Sprint(t["stop_script_path"]))
 	dnsPath := localPath(fmt.Sprint(t["dnsmasq_ipset_config_path"]))
@@ -156,6 +160,9 @@ func syncProxy(c M, vpn M, reason string) M {
 		transport = append(transport, runCLI(c, "config", "set-mode", "TUN"), runCLI(c, "config", "set-tun-routing-mode", "NONE"))
 	}
 	g := generateProxyArtifacts(c)
+	if g["success"] != true {
+		return g
+	}
 	r := runCommand(c, []string{"sh", fmt.Sprint(g["rules_script_path"])}, 30)
 	if mode == "tun-policy" && r["success"] == true && len(csv(section(c, "transparent_proxy")["destination_domains"])) > 0 {
 		if command := strings.TrimSpace(str(c, "transparent_proxy", "dnsmasq_restart_command")); command != "" {
@@ -164,6 +171,14 @@ func syncProxy(c M, vpn M, reason string) M {
 	}
 	r["reason"] = reason
 	r["mode"] = mode
+	for _, cmd := range transport {
+		if cmd.(M)["success"] != true {
+			r["success"] = false
+		}
+	}
+	if dns, ok := r["dnsmasq"].(M); ok && dns["success"] != true {
+		r["success"] = false
+	}
 	r["transport"] = transport
 	r["artifacts"] = g
 	setState("last_transparent_proxy_action", r)
@@ -171,6 +186,9 @@ func syncProxy(c M, vpn M, reason string) M {
 }
 func stopProxy(c M, reason string) M {
 	g := generateProxyArtifacts(c)
+	if g["success"] != true {
+		return g
+	}
 	r := runCommand(c, []string{"sh", fmt.Sprint(g["stop_script_path"])}, 30)
 	r["reason"] = reason
 	r["mode"] = str(c, "transparent_proxy", "mode")
@@ -191,7 +209,7 @@ func autostartStatus(c M) M {
 	if b, e := os.ReadFile(fmt.Sprint(a["pid_file"])); e == nil {
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		if pid > 0 {
-			running = syscall.Kill(pid, 0) == nil
+			running = processAlive(pid)
 		}
 	}
 	return M{"enabled": a["enabled"], "service_name": a["service_name"], "app_dir": a["app_dir"], "binary_path": binaryPath(c), "start_script_path": a["start_script_path"], "init_script_path": a["init_script_path"], "pid_file": a["pid_file"], "running": running, "pid": func() any {

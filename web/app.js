@@ -1,27 +1,60 @@
 const body = document.body;
+let currentConfig = {};
 const page = body.dataset.page || "dashboard";
 
 const form = document.querySelector("#config-form");
 const actionOutput = document.querySelector("#action-output");
 const logsOutput = document.querySelector("#logs-output");
 const scriptOutput = document.querySelector("#script-output");
+const serviceEditor = document.querySelector("#service-editor");
 const resourceEditor = document.querySelector("#resource-editor");
 const vpnOutput = document.querySelector("#vpn-output");
-const vpnLocationSelect = document.querySelector("#vpn-location-select");
 const autostartOutput = document.querySelector("#autostart-output");
 const transparentProxyOutput = document.querySelector("#transparent-proxy-output");
 const nfqueueOutput = document.querySelector("#nfqueue-output");
 
 const fields = [
+  "diagnostics.enabled",
+  "diagnostics.interval",
+  "diagnostics.repair_proxy",
+  "diagnostics.proxy_failure_threshold",
+  "diagnostics.proxy_cooldown_seconds",
+  "diagnostics.proxy_until_success",
+  "vpn_health.scheduled",
   "automation.enabled",
   "automation.check_interval",
-  "vpn.test_url",
-  "vpn.expected_text",
-  "vpn.top_count",
-  "vpn.timeout",
+  "vpn_health.enabled",
+  "vpn_health.check_interval",
+  "vpn_health.failure_threshold",
+  "vpn_health.cooldown_seconds",
+  "vpn_health.max_locations",
+  "vpn_health.until_success",
+  "vpn_health.confirmation_checks",
+  "monitoring.nfqws_auto",
+  "monitoring.auto_return",
+  "monitoring.nfqws_audit",
+  "monitoring.nfqws_detail",
+  "monitoring.nfqws_wait",
+  "monitoring.fallback_order",
+  "monitoring.repeat_routes",
+  "monitoring.manage_routes",
+  "monitoring.discovery_enabled",
+  "monitoring.auto_add",
+  "monitoring.auto_add_threshold",
+  "monitoring.excluded_domains",
+  "monitoring.failure_threshold",
+  "monitoring.recovery_threshold",
+  "monitoring.hold_seconds",
+  "monitoring.timeout_seconds",
+  "monitoring.max_services",
+  "monitoring.querylog_path",
+  "monitoring.adguard_config",
+  "monitoring.adguard_init",
+  "monitoring.isp_interface",
+  "monitoring.vpn_interface",
+  "monitoring.lan_interface",
+  "monitoring.nfqws_hostlist",
   "vpn.connect_timeout",
-  "vpn.check_retries",
-  "vpn.check_retry_delay",
   "vpn.switch_delay",
   "panel.host",
   "panel.port",
@@ -116,11 +149,12 @@ function setConsole(element, payload) {
 }
 
 function setStatusMessage(message) {
-  setConsole(actionOutput, message);
+  setConsole(actionOutput || byId("net-feedback"), message);
 }
 
 function setVpnMessage(message) {
   setConsole(vpnOutput, message);
+  setText("vpn-feedback", message.split("\n")[0]);
 }
 
 function setAutostartMessage(message) {
@@ -198,6 +232,28 @@ function updateRoutingModeFields() {
     nfqueue: "NFQUEUE — общие сетевые параметры",
   };
   setText("routing-mode-title", titles[mode] || "Режим маршрутизации");
+  const checks = {
+    "router-only": "Router only · Проверяем VPN через SOCKS5. При отказе сначала переподключаем текущую локацию, затем пробуем другие.",
+    "transparent-redsocks": "Redsocks · Проверяем SOCKS5, процесс redsocks и правила перенаправления. При локальном сбое сохраняем локацию VPN.",
+    "tun-policy": "TUN · Проверяем интерфейс, таблицу маршрутов, правила и HTTPS через туннель. Если интерфейс не определён однозначно, ничего не переключаем.",
+    nfqueue: "NFQUEUE · Проверяем процесс nfqws панели и его правила. Ошибка отдельного сайта не вызывает перезапуск или смену VPN."
+  };
+  const saved = currentConfig.transparent_proxy?.mode;
+  const changed = saved !== mode;
+  const hintText = (changed ? "После сохранения: " : "") + checks[mode];
+  setText("recovery-mode", hintText);
+  setText("routing-check-info", hintText);
+  setText("active-mode-result", changed ? "Для проверки нового режима сначала сохраните настройки." : "");
+  byId("check-active-mode").disabled = changed;
+  const proxyUnsupported = mode === "tun-policy" || mode === "nfqueue";
+  for (const input of form.querySelectorAll("#proxy-recovery-options input")) input.disabled = proxyUnsupported;
+  byId("proxy-repeat-note").hidden = proxyUnsupported || !form.elements.namedItem("diagnostics.proxy_until_success").checked;
+  const repeat = form.elements.namedItem("vpn_health.until_success");
+  repeat.closest("label").hidden = mode === "nfqueue";
+  byId("vpn-repeat-note").hidden = mode === "nfqueue" || !repeat.checked;
+  const limit = form.elements.namedItem("vpn_health.max_locations");
+  limit.closest("label").hidden = limit.disabled = mode === "nfqueue" || repeat.checked;
+  form.elements.namedItem("vpn_health.confirmation_checks").closest("label").hidden = mode === "nfqueue";
   byId("transparent-proxy-sync")?.classList.toggle("mode-hidden", mode === "router-only");
   byId("transparent-proxy-stop")?.classList.toggle("mode-hidden", mode === "router-only");
 
@@ -215,10 +271,16 @@ function updateRoutingModeFields() {
 
 function normalizeResource(resource = {}, index = 0) {
   return {
+    ...resource,
     name: resource.name ?? "",
     url: resource.url ?? "",
     description: resource.description ?? "",
     group: resource.group ?? "",
+    monitor: resource.monitor !== false,
+    policy: resource.policy || "monitor",
+    domains: resource.domains || (() => { try { return new URL(resource.url).hostname; } catch { return ""; } })(),
+    check_urls: resource.check_urls || "",
+    expected_text: resource.expected_text || "",
     index,
   };
 }
@@ -297,7 +359,6 @@ function highlightActiveNav() {
 }
 
 function updateResourceCounters(count) {
-  setText("sidebar-resource-count", String(count));
   setText("aside-resource-count", String(count));
 }
 
@@ -334,73 +395,73 @@ function renderSidebarResources(resources) {
   updateResourceCounters(resources.length);
 }
 
-function renderResourceEditor(resources) {
-  if (!resourceEditor) {
-    return;
-  }
+const serviceOptions = new WeakMap();
+const servicePolicies = {monitor:"Только наблюдение", auto:"Авто", direct:"Всегда напрямую", nfqws:"Всегда NFQWS", vpn:"Всегда VPN"};
 
-  const list = resources.length ? resources : [normalizeResource({}, 0)];
-  resourceEditor.innerHTML = list
-    .map((item, index) => {
-      const resource = normalizeResource(item, index);
-      return `
-        <article class="resource-row">
-          <div class="resource-row-grid">
-            <label>
-              Название
-              <input data-field="name" type="text" value="${escapeAttribute(
-                resource.name
-              )}" />
-            </label>
-            <label>
-              URL
-              <input data-field="url" type="url" value="${escapeAttribute(
-                resource.url
-              )}" />
-            </label>
-            <label>
-              Группа
-              <input data-field="group" type="text" value="${escapeAttribute(
-                resource.group
-              )}" />
-            </label>
-            <label>
-              Описание
-              <input data-field="description" type="text" value="${escapeAttribute(
-                resource.description
-              )}" />
-            </label>
-          </div>
-          <div class="resource-row-actions">
-            <button class="ghost small remove-resource" type="button">Удалить</button>
-          </div>
-        </article>
-      `;
-    })
-    .join("");
+function serviceHost(url, withPort = false) {
+  try {
+    const parsed = new URL(url);
+    return withPort ? parsed.host : parsed.hostname;
+  } catch { return ""; }
 }
 
-function getResourcesFromEditor() {
-  if (!resourceEditor) {
-    return [];
+function serviceFromRow(row) {
+  const saved = serviceOptions.get(row);
+  const url = row.querySelector('[data-field="url"]').value.trim();
+  const monitor = row.querySelector('[data-field="monitor"]').checked;
+  const host = serviceHost(url);
+  const oldHost = serviceHost(saved.url);
+  const name = saved.name && serviceHost(saved.url,true) === serviceHost(url,true) ? saved.name : serviceHost(url,true);
+  const domains = !saved.domains || saved.domains === oldHost ? host : saved.domains;
+  return {...saved, name, url, monitor, domains};
+}
+
+function appendEditorRow(editor, item = {}, attach = true) {
+  const resource = normalizeResource(item);
+  const row = document.createElement("article");
+  row.className = "resource-row";
+  const field = (label, key, type = "text") =>
+    `<label>${label}<input data-field="${key}" type="${type}" value="${escapeAttribute(resource[key])}"></label>`;
+  const remove = '<button class="ghost small remove-resource" type="button">Удалить</button>';
+  if (editor === serviceEditor) {
+    row.classList.add("service-line");
+    if (item.auto_added) row.dataset.autoAdded = item.url;
+    serviceOptions.set(row, {...item, policy:resource.policy, domains:resource.domains, check_urls:resource.check_urls});
+    row.innerHTML = `
+      <input data-field="url" type="url" placeholder="https://example.com" aria-label="URL сервиса" value="${escapeAttribute(resource.url)}">
+      <label class="checkbox-label"><input data-field="monitor" type="checkbox" ${resource.monitor ? "checked" : ""}> Проверять сервис</label>
+      <button class="ghost small service-settings" type="button" aria-haspopup="dialog">Параметры</button>
+      ${remove}`;
+    row.querySelector(".service-settings").addEventListener("click", () => openService(row));
+  } else {
+    row.innerHTML = `<div class="resource-row-grid">
+      ${field("Название", "name")}${field("URL", "url", "url")}
+      ${field("Группа", "group")}${field("Описание", "description")}
+    </div><div class="resource-row-actions">${remove}</div>`;
   }
+  if (attach) editor.append(row);
+  return row;
+}
 
-  return [...resourceEditor.querySelectorAll(".resource-row")]
-    .map((row, index) => {
-      const resource = {
-        name: row.querySelector('[data-field="name"]').value.trim(),
-        url: row.querySelector('[data-field="url"]').value.trim(),
-        description: row.querySelector('[data-field="description"]').value.trim(),
-        group: row.querySelector('[data-field="group"]').value.trim(),
-      };
+function renderEditor(editor, items) {
+  if (!editor) return;
+  editor.replaceChildren();
+  for (const item of items) appendEditorRow(editor, item);
+}
 
-      if (!resource.name && !resource.url && !resource.description && !resource.group) {
-        return null;
-      }
-
-      return normalizeResource(resource, index);
-    })
-    .filter(Boolean);
+function getResourcesFromEditor(editor = resourceEditor) {
+  if (!editor) return [];
+  return [...editor.querySelectorAll(".resource-row")].map(row => {
+    if (editor === serviceEditor) return serviceFromRow(row);
+    const item = {};
+    for (const input of row.querySelectorAll("[data-field]")) {
+      if (input.type==="number"){
+        if(input.value!=="")item[input.dataset.field]=Number(input.value);
+      }else item[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value.trim();
+    }
+    return item;
+  }).filter(item => item.name || item.url || item.group || item.description || item.domains ||
+    item.check_urls || item.expected_text || (item.policy && item.policy !== "monitor"));
 }
 
 function syncSidebarResourcesFromEditor() {
@@ -411,28 +472,39 @@ function syncSidebarResourcesFromEditor() {
 }
 
 function buildConfigFromForm() {
-  const config = {
-    panel: {},
-    vpn: {},
-    adguardvpn: {},
-    automation: {},
-    autostart: {},
-    transparent_proxy: {},
-    nfqueue: {},
-    paths: {},
-    logging: {},
-    resources: { links: [] },
+  const config = { ...structuredClone(currentConfig || {}),
+    panel: { ...(currentConfig.panel || {}) },
+    vpn: { ...(currentConfig.vpn || {}) },
+    adguardvpn: { ...(currentConfig.adguardvpn || {}) },
+    automation: { ...(currentConfig.automation || {}) },
+    vpn_health: { ...(currentConfig.vpn_health || {}) },
+    monitoring: { ...(currentConfig?.monitoring || {}) },
+    autostart: { ...(currentConfig.autostart || {}) },
+    transparent_proxy: { ...(currentConfig.transparent_proxy || {}) },
+    nfqueue: { ...(currentConfig.nfqueue || {}) },
+    paths: { ...(currentConfig.paths || {}) },
+    logging: { ...(currentConfig.logging || {}) },
+    resources: { ...(currentConfig.resources || {}), links: [] },
   };
 
   for (const field of fields) {
     const [section, key] = field.split(".");
     const input = form.elements.namedItem(field);
+    if (!input) continue;
     const rawValue = input.type === "checkbox" ? input.checked : input.value.trim();
     config[section][key] =
       input.type === "number" ? Number(rawValue) : rawValue;
   }
 
+  config.diagnostics_update = {};
+  for (const key of ["enabled", "interval", "repair_proxy", "proxy_failure_threshold", "proxy_cooldown_seconds", "proxy_until_success"]) {
+    if (config.diagnostics[key] !== currentConfig.diagnostics[key]) {
+      config.diagnostics_update[key] = config.diagnostics[key];
+    }
+  }
   config.resources.links = getResourcesFromEditor();
+  config.services_base = currentConfig.monitoring?.services ?? [];
+  config.monitoring.services = getResourcesFromEditor(serviceEditor);
   return config;
 }
 
@@ -449,10 +521,19 @@ async function saveCurrentConfig(showMessage = true) {
   if (!form) {
     return null;
   }
+  const payload = buildConfigFromForm();
+  if (payload.monitoring.nfqws_auto && !currentConfig.monitoring.nfqws_auto &&
+      !confirm("Разрешить панели добавлять и удалять собственные записи в user.list NFQWS2 для сервисов «Авто»? Изменения могут затронуть все устройства сети.")) {
+    throw new Error("Сохранение отменено.");
+  }
+  if (payload.diagnostics.repair_proxy && !currentConfig.diagnostics.repair_proxy &&
+      !confirm("Разрешить перезапуск Proxy0 при подтверждённом сбое? Это прерывает активные соединения.")) {
+    throw new Error("Сохранение отменено.");
+  }
   const result = await fetchJson("/api/config", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(buildConfigFromForm()),
+    body: JSON.stringify(payload),
   });
   if (showMessage) {
     setStatusMessage(
@@ -464,15 +545,38 @@ async function saveCurrentConfig(showMessage = true) {
 }
 
 function fillConfig(config) {
+  document.dispatchEvent(new Event("availability-refresh"));
+  if (config.trial && !byId("trial-note")) {
+    const note = document.createElement("p");
+    for (const id of ["automation-save", "net-save-dns",
+      "transparent-proxy-sync", "transparent-proxy-stop", "restart-panel", "restart-panel-settings"]) {
+      if (byId(id)) byId(id).disabled = true;
+    }
+    note.id = "trial-note";
+    note.className = "monitor-note";
+    note.textContent = "Тестовая версия в памяти роутера · Изменения сети и автозапуск отключены";
+    document.querySelector(".topbar")?.after(note);
+  }
+  currentConfig = structuredClone(config);
+  document.dispatchEvent(new Event("probe-config-ready"));
+  vpnConfigReady = true;
+  syncVpnControls();
+  scriptConfigReady = true;
+  syncScriptButton();
+  setText("script-status", config.trial ? "В тестовой версии создание и пересборка отключены." : "");
   for (const field of fields) {
     const [section, key] = field.split(".");
     setFieldValue(field, config[section]?.[key]);
+    if (field === "monitoring.fallback_order") form?.elements.namedItem(field)?.dispatchEvent(new Event("route-loaded"));
   }
 
   const resources = config.resources?.links ?? [];
-  renderResourceEditor(resources);
+  renderEditor(resourceEditor, resources);
+  renderEditor(serviceEditor, config.monitoring?.services ?? []);
+  if (serviceEditor) { initDomainList(config); updateAutoAddNote(); }
   renderSidebarResources(resources);
   updateRoutingModeFields();
+  syncAutomationControls();
 }
 
 async function loadConfig() {
@@ -480,17 +584,69 @@ async function loadConfig() {
   fillConfig(config);
 }
 
+function overviewWarnings(proxy) {
+  const warnings = [];
+  const expected = proxy.enabled && proxy.mode !== "router-only" &&
+    (proxy.mode === "nfqueue" || proxy.vpn_connected === true);
+  if (expected && (proxy.available === false || proxy.running === false)) {
+    warnings.push(["routing-mode-config", proxy.available === false
+      ? "Недоступны компоненты маршрутизации" : "Настроенная маршрутизация не работает"]);
+  }
+  return warnings;
+}
+
+function renderLastOperation(state) {
+  const operations = [
+    ["Диагностика сети", state.network_report],
+    ["Автопроверка", state.last_automation_action],
+    ["Проверка сервисов", state.last_resource_checks],
+    ["Проверка ресурса", state.last_check],
+    ["Ротация VPN", state.last_rotation],
+    ["Управление VPN", state.last_cli_action],
+    ["Маршрутизация", state.last_transparent_proxy_action],
+    ["Генерация скрипта", state.last_script_generation],
+    ["Обновление", state.last_update_action],
+    ["Автозапуск", state.last_autostart_action]
+  ];
+  let latest = -Infinity;
+  let text = "Операций с отметкой времени пока нет.";
+  for (const [name, record] of operations) {
+    if (!record) continue;
+    const time = Date.parse(record.checked_at || record.executed_at || record.generated_at || record.at);
+    if (!Number.isFinite(time) || time <= latest) continue;
+    latest = time;
+    const result = record.success === false ? "Ошибка" : record.success === true ? "Успех" : "";
+    text = [name, formatDateTime(time), result, record.message || record.summary].filter(Boolean).join(" · ");
+  }
+  setText("last-operation", text);
+}
+
 async function loadState() {
   const state = await fetchJson("/api/state");
   const automation = state.automation || {};
+  const nextService=byId("net-auto-next");
+  if(nextService){
+    const next=automation.enabled ? formatAutomationNextCheck(automation) : "";
+    nextService.dataset.next=next;
+    nextService.textContent=next?"Сервисы · "+next:"";
+    nextService.hidden=!next;
+  }
   const transparentProxy = state.transparent_proxy || {};
+  const alerts = byId("overview-alerts");
+  if (alerts) {
+    alerts.replaceChildren(...overviewWarnings(transparentProxy).map(([section, text]) => {
+      const link = document.createElement("a");
+      link.href = "/settings.html#" + section;
+      link.textContent = text + " · Открыть параметры →";
+      return link;
+    }));
+  }
+  if (byId("last-operation")) renderLastOperation(state);
 
   setText("source-script", formatExists(state.source_script));
   setText("generated-script", formatExists(state.generated_script));
   setText("log-file", formatExists(state.log_file));
   setText("last-good-location", state.last_good_location || "Нет данных");
-  setText("sidebar-last-good-location", state.last_good_location || "Нет данных");
-  setText("last-check-summary", renderSummary(state.last_check, "Успех", "Нет данных"));
   setText(
     "last-rotation-summary",
     renderSummary(state.last_rotation, "Успех", "Нет данных")
@@ -504,14 +660,14 @@ async function loadState() {
     renderSummary(state.last_update_action, "Успех", "Нет данных")
   );
   setText("automation-status-summary", formatAutomationStatus(automation));
+  setText("vpn-health-status", state.vpn_recovery_running ? "Восстанавливаем соединение VPN…" : (state.vpn_health?.message || "Проверка VPN ещё не выполнялась."));
+  setText("vpn-health-checked-at", state.vpn_health?.checked_at || state.vpn_health?.executed_at || "—");
   setText("automation-next-check", formatAutomationNextCheck(automation));
   setText(
     "automation-last-action",
     renderSummary(state.last_automation_action, "Успех", "Нет данных")
   );
   setText("panel-url", state.panel_url || "-");
-  setText("sidebar-panel-url", state.panel_url || "-");
-  setText("aside-panel-url", state.panel_url || "-");
   setText("config-path", state.config_path || "-");
   updateResourceCounters(state.resource_count ?? 0);
   setText(
@@ -530,7 +686,7 @@ async function loadState() {
     "transparent-proxy-last-action",
     renderSummary(state.last_transparent_proxy_action, "Успех", "Нет данных")
   );
-  updateAutomationToggle(automation);
+  if (typeof renderMonitoringResults === "function") renderMonitoringResults(state.last_resource_checks, state.resource_checks_running);
 }
 
 function formatAutomationStatus(status) {
@@ -540,6 +696,7 @@ function formatAutomationStatus(status) {
   if (!status.enabled) {
     return "Выключен";
   }
+  if (status.thread_alive === false) return "Автопроверка остановилась";
   if (status.loop_running) {
     return `Проверка выполняется • ${status.check_interval} сек`;
   }
@@ -551,7 +708,7 @@ function formatAutomationStatus(status) {
 
 function formatAutomationNextCheck(status) {
   if (!status || !status.enabled) {
-    return "Авто-режим выключен";
+    return "Проверки сервисов выключены";
   }
   if (status.loop_running) {
     return "Выполняется сейчас";
@@ -559,14 +716,6 @@ function formatAutomationNextCheck(status) {
   return status.next_check_at
     ? formatDateTime(status.next_check_at)
     : "Ожидание первого цикла";
-}
-
-function updateAutomationToggle(status) {
-  const button = byId("automation-toggle");
-  if (!button) {
-    return;
-  }
-  button.textContent = status?.enabled ? "Выключить авто-режим" : "Включить авто-режим";
 }
 
 function formatTransparentProxySummary(status) {
@@ -593,51 +742,124 @@ function formatTransparentProxySummary(status) {
   return "VPN не подключён";
 }
 
-function renderVpnStatus(status) {
-  setText("vpn-cli-availability", status.available ? "Доступен" : "Недоступен");
-  setText(
-    "vpn-connected-status",
-    status.available ? (status.connected ? "Подключено" : "Не подключено") : "-"
-  );
-  setText("vpn-current-location", status.location || "Нет данных");
-  if (status.location) {
-    setText("last-good-location", status.location);
-    setText("sidebar-last-good-location", status.location);
-  }
+const cliViews = {
+  connected: ["Подключён", "Отключить VPN", "Доступен"],
+  offline: ["Отключён", "Подключить", "Доступен"],
+  missing: ["CLI не установлен", "Установить CLI", "Не найден"],
+  login: ["Требуется авторизация", "Войти в аккаунт", "Доступен"],
+  timeout: ["CLI не отвечает", "Перезапустить CLI", "Таймаут"],
+  unavailable: ["Не удалось запустить CLI", "Проверить установку", "Недоступен"],
+  error: ["Статус VPN не определён", "Повторить проверку", "Ошибка статуса"]
+};
+let cliState = "error";
+
+async function cliAction(key, button) {
+  if (button.disabled || vpnBusy || !vpnConfigReady || currentConfig.trial) return;
+  if (key === "timeout") return showRestartDialog("cli", true);
+  if (key === "connected" || key === "offline") return changeVpn(key === "connected" ? null : "", button);
+  if (key === "error") return loadVpnStatus();
+  document.dispatchEvent(new CustomEvent("open-cli-setup", {detail:key}));
 }
 
-function renderVpnLocations(payload) {
-  if (!vpnLocationSelect) {
-    return;
+function renderVpnStatus(status) {
+  cliState = cliViews[status.cli_state] ? status.cli_state : "error";
+  const [label,action,availability] = cliViews[cliState];
+  const connected = cliState === "connected";
+  const known = connected || cliState === "offline";
+  setText("vpn-cli-availability", availability);
+  setText("vpn-connected-status", label);
+  const location = connected ? status.location?.trim() : "";
+  setText("vpn-current-location", location || "—");
+  const state = byId("vpn-state");
+  if (state) {
+    state.textContent = label;
+    state.dataset.state = connected ? "connected" : known ? "off" : cliState === "missing" ? "missing" : "unknown";
+    const button = byId("vpn-context-action");
+    button.hidden = false;
+    button.textContent = action;
+    button.classList.toggle("primary", !connected);
+    button.classList.toggle("ghost", connected);
+    setText("vpn-city", location || "—");
+    setText("vpn-mode", known && status.mode || "—");
+    setText("vpn-listener", connected && status.listener || "—");
+    setText("vpn-status-error", cliState === "missing" ? "Проверьте путь к CLI перед установкой." :
+      ["error","unavailable"].includes(cliState) ? status.stderr || status.message || "" : "");
+    markVpnCity();
   }
+  setText("sidebar-vpn-location", connected ? location || "Подключено" : known ? "Не подключено" : label);
+  syncVpnControls();
+}
 
-  const items = payload.items || [];
-  vpnLocationSelect.innerHTML =
-    '<option value="">Quick connect</option>' +
-    items
-      .map((item) => {
-        const title = [item.code, item.country, item.city].filter(Boolean).join(" • ");
-        return `<option value="${escapeAttribute(item.code)}">${escapeHtml(title)}</option>`;
-      })
-      .join("");
+let vpnBusy = false;
+let vpnConfigReady = false;
+
+function syncVpnControls() {
+  const blocked = !vpnConfigReady || currentConfig.trial || vpnBusy;
+  const restart = byId("restart-cli");
+  if (restart) {
+    restart.disabled = Boolean(blocked);
+    restart.title = currentConfig.trial ? "Перезапуск отключён в тестовой версии" : "Перезапустить AdGuard VPN CLI на текущей локации";
+  }
+  const auto = byId("vpn-auto");
+  if (!auto) return;
+  const action = byId("vpn-context-action");
+  action.disabled = Boolean(blocked);
+  action.title = currentConfig.trial ? "Действия отключены в тестовой версии" : "";
+  const unavailable = blocked || !["connected","offline"].includes(cliState);
+  auto.disabled = unavailable;
+  for (const element of document.querySelectorAll("#vpn-rows button")) {
+    element.disabled = Boolean(unavailable || element.closest("tr")?.hasAttribute("aria-current"));
+  }
+  byId("vpn-auto-connect").disabled = unavailable || !auto.checked;
+}
+
+async function changeVpn(location, button) {
+  if (!vpnConfigReady || currentConfig.trial || vpnBusy || button.disabled) return;
+  const disconnect = location === null;
+  if (!disconnect && byId("vpn-auto")) byId("vpn-auto").checked = location === "";
+  vpnBusy = true;
+  const label = button.textContent;
+  button.textContent = "Выполняется…";
+  syncVpnControls();
+  try {
+    if (disconnect) {
+      await runVpnAction("/api/adguardvpn/disconnect", {}, "Отключение выполнено.", "Ошибка отключения.");
+    } else {
+      await runVpnAction("/api/adguardvpn/connect", { location },
+        location ? `Подключение к ${location} выполнено.` : "Автоматическое подключение выполнено.",
+        location ? `Не удалось подключиться к ${location}.` : "Не удалось подключиться автоматически.");
+    }
+  } catch (error) {
+    setVpnMessage(error.message);
+  } finally {
+    vpnBusy = false;
+    button.textContent = label;
+    syncVpnControls();
+  }
 }
 
 async function loadVpnStatus() {
-  if (!vpnOutput && !byId("vpn-cli-availability")) {
-    return;
+  if (!vpnOutput && !byId("sidebar-vpn-location")) return;
+  try {
+    const status = await fetchJson("/api/adguardvpn/status");
+    renderVpnStatus(status);
+    return status;
+  } catch (error) {
+    renderVpnStatus({available: false, message: error.message});
   }
-  const status = await fetchJson("/api/adguardvpn/status");
-  renderVpnStatus(status);
-  return status;
 }
 
 async function loadVpnLocations() {
-  if (!vpnLocationSelect) {
+  if (!byId("vpn-rows")) {
     return;
   }
-  const locations = await fetchJson("/api/adguardvpn/locations");
-  renderVpnLocations(locations);
-  return locations;
+  try {
+    const locations = await fetchJson("/api/adguardvpn/locations");
+    renderVpnTable(locations);
+    return locations;
+  } catch (error) {
+    renderVpnTable({message: error.message});
+  }
 }
 
 async function loadAutostartStatus() {
@@ -749,20 +971,6 @@ async function loadNFQueueStatus() {
   return status;
 }
 
-async function toggleAutomationMode() {
-  const currentConfig = await fetchJson("/api/config");
-  const enabled = !Boolean(currentConfig.automation?.enabled);
-  const intervalInput = form?.elements?.namedItem("automation.check_interval");
-  const interval = Number(intervalInput?.value || currentConfig.automation?.check_interval) || 600;
-  const result = await fetchJson("/api/automation/update", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled, check_interval: interval }),
-  });
-  await Promise.all([loadConfig(), loadState(), loadLogs()]);
-  return result;
-}
-
 async function runVpnAction(url, payload, successPrefix, failurePrefix) {
   setVpnMessage("Выполняется...");
   const result = await fetchJson(url, {
@@ -816,36 +1024,89 @@ function formatVpnStatusText(status) {
   return lines.join("\n");
 }
 
-function formatVpnLocationsText(payload) {
-  const items = payload.items || [];
-  const lines = [];
-  lines.push(`CLI: ${payload.available ? "доступен" : "недоступен"}`);
-  if (payload.returncode !== null && payload.returncode !== undefined) {
-    lines.push(`Код возврата: ${payload.returncode}`);
+function markVpnCity() {
+  const city = byId("vpn-city")?.textContent.trim().toLowerCase();
+  for (const row of byId("vpn-rows")?.rows || []) {
+    const active = city && city !== "—" && row.cells[1].textContent.trim().toLowerCase() === city;
+    row.classList.toggle("vpn-active", Boolean(active));
+    const button = row.querySelector("button");
+    button.textContent = active ? "Подключено" : "Подключить";
+    button.setAttribute("aria-label", button.textContent + " · " + row.cells[1].textContent);
+    if (active) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
   }
-  lines.push(`Локаций найдено: ${items.length}`);
-  if (payload.message) {
-    lines.push(`Сообщение: ${payload.message}`);
-  }
-  if (!items.length) {
-    if (payload.stderr) {
-      lines.push(`stderr: ${payload.stderr.trim()}`);
-    }
-    const locationsOutput = (payload.clean_raw || payload.raw || "").trim();
-    if (locationsOutput) {
-      lines.push(`stdout: ${locationsOutput}`);
-    }
-    return lines.join("\n");
-  }
-
-  lines.push("");
-  items.forEach((item, index) => {
-    lines.push(
-      `${String(index + 1).padStart(2, "0")}. ${item.code} | ${item.country} | ${item.city} | ping ${item.score}`
-    );
-  });
-  return lines.join("\n");
+  syncVpnControls();
 }
+
+// Measure actual row heights so wrapped city names and the mobile layout fit.
+function sizeVpnList() {
+  const box = byId("vpn-locations-output");
+  const body = byId("vpn-rows");
+  const table = body.closest("table");
+  const rows = body.querySelectorAll("tr:not([hidden])");
+  const head = table.tHead;
+  const header = getComputedStyle(head).position === "absolute" ? 0 : head.getBoundingClientRect().height;
+  const pinned = header + table.tBodies[0].getBoundingClientRect().height;
+  box.style.setProperty("--vpn-header", header + "px");
+  box.style.setProperty("--vpn-pinned", pinned + "px");
+  box.style.maxHeight = rows.length > 6
+    ? Math.ceil(rows[6].getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop) + "px"
+    : "";
+}
+
+if (byId("vpn-rows")) {
+  const observer = new ResizeObserver(sizeVpnList);
+  observer.observe(byId("vpn-rows").closest("table"));
+}
+
+function filterVpnCities() {
+  const query = byId("vpn-search").value.trim().toLowerCase();
+  const rows = byId("vpn-rows").rows;
+  if (!rows.length) return;
+  let visible = 0;
+  for (const row of rows) {
+    row.hidden = !row.dataset.search.includes(query);
+    if (!row.hidden) visible++;
+  }
+  setText("vpn-count", query ? visible + " из " + rows.length : String(rows.length));
+  setText("vpn-list-note", visible ? "" : "По этому запросу локаций нет.");
+  byId("vpn-rows").hidden = !visible;
+  byId("vpn-locations-output").scrollTop = 0;
+  sizeVpnList();
+}
+
+function renderVpnTable(payload) {
+  const body = byId("vpn-rows");
+  if (!body) return;
+  const items = payload.items || [];
+  body.replaceChildren();
+  byId("vpn-search").disabled = !items.length;
+  body.closest("table").hidden = false;
+  syncVpnControls();
+  if (!items.length) {
+    setText("vpn-count", "");
+    setText("vpn-list-note", payload.stderr || payload.message || "Список локаций пуст.");
+    return;
+  }
+  for (const item of items) {
+    const row = body.insertRow();
+    row.dataset.search = [item.code, item.country, item.city].join(" ").toLowerCase();
+    const code = document.createElement("span");
+    code.textContent = item.code;
+    row.insertCell().append(code, item.country || "—");
+    row.insertCell().textContent = item.city || "—";
+    row.insertCell().textContent = String(item.score ?? "").replace(/\s*(ms|мс)$/i, "") || "—";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost small";
+    button.addEventListener("click", () => changeVpn(item.city || item.code, button));
+    row.insertCell().append(button);
+  }
+  markVpnCity();
+  filterVpnCities();
+}
+
+byId("vpn-search")?.addEventListener("input", filterVpnCities);
 
 async function runAutostartAction(url, payload, successPrefix) {
   setAutostartMessage("Выполняется...");
@@ -894,38 +1155,150 @@ async function runTransparentProxyAction(url, payload, successPrefix) {
   return result;
 }
 
-async function loadLogs() {
-  if (!logsOutput) {
+let technicalLogs, debugPending=false;
+const techNames={main:"Основной",debug:"Debug",recovery:"Восстановление VPN"};
+function technicalEntry(source,line){
+  let x;
+  try{x=JSON.parse(line);}catch{}
+  const plain=()=>({source,line,at:"",title:"Текст",message:line,status:"info"});
+  if(!x||typeof x!=="object"||Array.isArray(x))return plain();
+  const data=x.data && typeof x.data==="object"?x.data:x;
+  const success=x.success??data.success;
+  const at=x.ts||x.executed_at||x.checked_at||x.timestamp||"";
+  const names={debug_enabled:"Отладка включена",service_route_changed:"Изменение маршрута",vpn_health:"Проверка VPN",service_checks:"Проверка сервисов",cli_call:"Вызов CLI"};
+  const title=names[x.event]||x.event||x.component||techNames[source];
+  const parts=[x.service,x.message,data!==x&&data.message,x.action,x.path,data.operation,data.mode,
+    data.returncode!=null&&"Код "+data.returncode,data.timeout===true&&"Таймаут",
+    data.duration_ms!=null&&data.duration_ms+" мс",data.checked!=null&&"Проверено "+data.checked+" из "+data.total,
+    data.failures!=null&&"Сбоев подряд — "+data.failures,data.recovery_attempted&&"Запущено восстановление"];
+  return {source,at,line,title,message:parts.filter(Boolean).join(" · ")||(x.event?"":line),
+    status:success===false||x.level==="error"?"error":success===true?"ok":"info"};
+}
+function renderTechnicalLogs(){
+  if(!technicalLogs)return;
+  const source=byId("technical-source").value;
+  const q=byId("technical-search").value.trim().toLowerCase();
+  const errors=byId("technical-errors").checked;
+  const raw=byId("technical-raw").checked;
+  const entries=[];
+  const files={main:technicalLogs,debug:technicalLogs.debug,recovery:technicalLogs.recovery};
+  for(const [key,file] of Object.entries(files)){
+    if(!file || (source && source!==key))continue;
+    for(const line of (file.content||"").split(/\r?\n/).reverse()){
+      if(!line.trim())continue;
+      const row=technicalEntry(key,line);
+      if(errors&&row.status!=="error")continue;
+      if(q&&![row.line,row.message,row.title,techNames[key]].join(" ").toLowerCase().includes(q))continue;
+      entries.push(row);
+    }
+  }
+  entries.sort((a,b)=>(Date.parse(b.at)||0)-(Date.parse(a.at)||0));
+  const file=files[source];
+  setText("technical-count",(file?file.path+" · ":"")+"Записей — "+entries.length+" · до 200 последних строк каждого журнала");
+  logsOutput.replaceChildren();
+  if(!entries.length){
+    logsOutput.textContent=q||errors?"Нет совпадений.":file&&!file.exists?"Файл журнала ещё не создан.":"Записей пока нет.";
     return;
   }
-  const logs = await fetchJson("/api/logs");
-  const sections = [];
-  sections.push(
-    logs.exists
-      ? `Основной лог: ${logs.path}\n\n${logs.content || "Лог-файл пуст."}`
-      : `Основной лог не найден: ${logs.path}`
-  );
-  if (logs.debug) {
-    const debugHeader = logs.debug.enabled
-      ? `Debug-лог: ${logs.debug.path}`
-      : `Debug-лог отключён: ${logs.debug.path}`;
-    const debugBody = logs.debug.exists
-      ? logs.debug.content || "Debug-лог пуст."
-      : "Файл debug-лога не найден.";
-    sections.push(`${debugHeader}\n\n${debugBody}`);
+  if(raw){
+    const pre=document.createElement("pre");
+    pre.className="console";
+    pre.textContent=entries.map(e=>e.line).join("\n");
+    logsOutput.append(pre);
+    return;
   }
-  setConsole(
-    logsOutput,
-    sections.join("\n\n====================\n\n")
-  );
+  const labels={error:"Ошибка",ok:"Успех",info:"Инфо"};
+  logsOutput.innerHTML='<table class="monitor-table"><thead><tr><th>Время</th><th>Журнал</th><th>Итог</th><th>Событие</th></tr></thead><tbody>'+
+    entries.map(e=>'<tr><td>'+escapeHtml(e.at?formatDateTime(e.at):"—")+'</td><td>'+techNames[e.source]+'</td><td class="'+(e.status==="ok"?"monitor-ok":e.status==="error"?"monitor-error":"")+'">'+labels[e.status]+'</td><td><strong>'+escapeHtml(e.title)+'</strong> '+escapeHtml(e.message)+'</td></tr>').join("")+'</tbody></table>';
+}
+async function loadLogs(){
+  if(!logsOutput)return;
+  const logs=await fetchJson("/api/logs",{cache:"no-store"});
+  technicalLogs=logs;
+  const enabled=Boolean(logs.debug?.enabled);
+  const toggle=byId("technical-debug");
+  toggle.textContent=enabled?"Выключить Debug":"Включить Debug";
+  toggle.setAttribute("aria-pressed",String(enabled));
+  toggle.disabled=debugPending;
+  byId("clear-logs").disabled=Boolean(logs.trial);
+  setText("technical-state","Debug "+(enabled?"включён":"выключен")+(logs.trial?" · Временный журнал тестовой панели в /tmp":""));
+  setText("technical-error",logs.debug_error||"");
+  renderTechnicalLogs();
+}
+if(logsOutput){
+  for(const id of ["technical-source","technical-search","technical-errors","technical-raw"])byId(id).addEventListener("input",renderTechnicalLogs);
+  bindClick("technical-debug",async()=>{
+    if(!technicalLogs||debugPending)return;
+    const button=byId("technical-debug");
+    debugPending=button.disabled=true;
+    try{
+      const enabled=!technicalLogs.debug.enabled;
+      await fetchJson("/api/logs/debug",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled})});
+      if(enabled){
+        byId("technical-source").value="debug";
+        byId("technical-errors").checked=false;
+        byId("technical-search").value="";
+      }
+      await loadLogs();
+    }catch(error){setText("technical-error",error.message);}
+    finally{debugPending=button.disabled=false;}
+  });
+  setInterval(()=>{
+    if(!document.hidden&&!byId("log-technical").hidden&&!debugPending)loadLogs().catch(e=>setText("technical-error",e.message));
+  },30000);
+}
+
+let scriptExists;
+let scriptBusy = false;
+let scriptConfigReady = false;
+
+function syncScriptButton() {
+  const button = byId("generate-script");
+  if (!button) return;
+  button.textContent = scriptExists === undefined ? "Проверка скрипта…" :
+    scriptExists === null ? "Скрипт недоступен" :
+    scriptExists ? "Пересобрать скрипт" : "Создать скрипт";
+  button.disabled = !scriptConfigReady || Boolean(currentConfig.trial) || scriptBusy || typeof scriptExists !== "boolean";
 }
 
 async function loadScript() {
-  if (!scriptOutput) {
-    return;
+  if (!scriptOutput) return;
+  try {
+    const script = await fetchJson("/api/script");
+    scriptExists = Boolean(script.content?.trim());
+    scriptOutput.hidden = !scriptExists;
+    setConsole(scriptOutput, script.content || "");
+    syncScriptButton();
+    return scriptExists;
+  } catch (error) {
+    scriptExists = null;
+    scriptOutput.hidden = false;
+    setConsole(scriptOutput, "Не удалось загрузить скрипт. " + error.message);
+    syncScriptButton();
+    return null;
   }
-  const script = await fetchJson("/api/script");
-  setConsole(scriptOutput, script.content);
+}
+
+async function generateRotationScript() {
+  if (byId("generate-script").disabled || currentConfig.trial || scriptBusy) return;
+  const rebuild = scriptExists;
+  scriptBusy = true;
+  syncScriptButton();
+  setText("script-status", rebuild ? "Пересборка…" : "Создание скрипта…");
+  try {
+    const result = await fetchJson("/api/actions/generate-script", { method: "POST" });
+    const exists = await loadScript();
+    const message = result.error || result.transparent_proxy?.error;
+    setText("script-status", !result.success ? message || "Не удалось подготовить все файлы." :
+      exists === null ? "Не удалось проверить результат." :
+      !exists ? "Файл отсутствует или пуст." :
+      rebuild ? "Скрипт пересобран." : "Скрипт создан.");
+  } catch (error) {
+    setText("script-status", error.message);
+  } finally {
+    scriptBusy = false;
+    syncScriptButton();
+  }
 }
 
 async function runAction(url, successPrefix) {
@@ -959,6 +1332,11 @@ async function waitForPanelAndReload(delaySeconds = 4) {
 }
 
 async function runProjectUpdateFlow(setMessage) {
+  const updates = document.querySelector(".updates-check-button");
+  if (updates) {
+    updates.click();
+    return;
+  }
   setMessage("Запускаю обновление с GitHub...");
   const result = await fetchJson("/api/actions/update-project", { method: "POST" });
   setMessage(JSON.stringify(result, null, 2));
@@ -972,22 +1350,100 @@ async function runProjectUpdateFlow(setMessage) {
   return result;
 }
 
-async function runPanelRestartFlow(setMessage) {
-  setMessage("Планирую перезагрузку панели...");
-  const result = await fetchJson("/api/actions/restart-panel", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ delay_seconds: 2 }),
-  });
-  setMessage(JSON.stringify(result, null, 2));
-
-  if (result.restart_scheduled) {
-    waitForPanelAndReload((result.restart_delay_seconds || 2) + 2);
-    return result;
+function showRestartDialog(component, recoverUnresponsive = false) {
+  if (currentConfig.trial || document.querySelector(".restart-dialog")) return;
+  const cli = component === "cli";
+  const name = cli ? "AdGuard VPN CLI" : "панели";
+  const dialog = document.createElement("dialog");
+  dialog.className = "updates-dialog restart-dialog";
+  dialog.setAttribute("aria-labelledby","restart-title");
+  dialog.innerHTML = `<header><h2 id="restart-title">Перезагрузка ${name}</h2></header>
+    <div class="updates-content">
+      <progress aria-label="Ожидание запуска" hidden></progress>
+      <p role="status" aria-live="polite"></p>
+      <small></small>
+      <div class="restart-buttons">
+        <button type="button" class="ghost">Отмена</button>
+        <button type="button" class="primary">Перезагрузить</button>
+      </div>
+    </div>`;
+  document.body.append(dialog);
+  const status = dialog.querySelector("p"), detail = dialog.querySelector("small");
+  const progress = dialog.querySelector("progress");
+  const primary = dialog.querySelector(".primary"), cancel = dialog.querySelector(".ghost");
+  status.textContent = recoverUnresponsive ? "Если CLI по-прежнему не отвечает, панель попробует остановить службу и подключить VPN автоматически. Локация может измениться." :
+    cli ? "VPN временно отключится. После запуска CLI панель проверит подключение к прежней локации." :
+    "Во время перезагрузки панель будет недоступна.";
+  detail.textContent = "Страница обновится автоматически. Несохранённые изменения будут потеряны.";
+  let pending = false, job;
+  dialog.oncancel = event => { if (pending) event.preventDefault(); };
+  dialog.onclose = () => dialog.remove();
+  cancel.onclick = () => dialog.close();
+  async function request(url, options = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      return await fetchJson(url, {...options, cache:"no-store", signal:controller.signal});
+    } finally { clearTimeout(timer); }
   }
-
-  await Promise.all([loadState(), loadLogs(), loadScript(), loadVpnStatus(), loadAutostartStatus(), loadTransparentProxyStatus()]);
-  return result;
+  primary.onclick = async () => {
+    if (pending) return;
+    pending = true;
+    progress.hidden = false;
+    primary.hidden = cancel.hidden = true;
+    status.textContent = "Запускаем перезагрузку…";
+    const started = Date.now();
+    try {
+      if (!job) {
+        const response = await request(cli ? "/api/adguardvpn/restart" : "/api/actions/restart-panel", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(cli ? {async:true, recover_unresponsive:recoverUnresponsive} : {delay_seconds:2})
+        });
+        if (!response.instance || (cli ? !response.id : !response.restart_scheduled)) {
+          throw new Error(response.message || "Не удалось запланировать перезагрузку.");
+        }
+        job = response;
+      }
+      status.textContent = cli ? "Ожидаем подключения VPN…" : "Ожидаем запуска панели…";
+      const limit = cli ? 180000 : 90000;
+      let checks = 0;
+      while (Date.now() - started < limit) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        detail.textContent = "Проверка доступности №" + (++checks) + " · " + Math.floor((Date.now()-started)/1000) + " сек";
+        let state;
+        try { state = await request("/api/restart/status"); }
+        catch { continue; }
+        if (!state?.instance) continue;
+        if (cli) {
+          if (state.instance !== job.instance || state.cli?.id !== job.id) {
+            job = null;
+            throw new Error("Панель потеряла сведения о перезагрузке CLI. Проверьте состояние VPN.");
+          }
+          if (state.cli.running !== false) continue;
+          if (!state.cli.success) {
+            job = null;
+            throw new Error(state.cli.message || "Подключение VPN не подтверждено.");
+          }
+        } else if (state.instance === job.instance) continue;
+        dialog.close();
+        window.location.reload();
+        return;
+      }
+      throw new Error("Время ожидания истекло. Готовность пока не подтверждена.");
+    } catch (error) {
+      pending = false;
+      progress.hidden = true;
+      status.textContent = error.message;
+      detail.textContent = job ? "Повторная проверка не запускает перезагрузку заново." : "";
+      cancel.textContent = "Закрыть";
+      cancel.hidden = false;
+      primary.textContent = "Проверить ещё раз";
+      primary.hidden = !job;
+      if (cli) loadVpnStatus();
+    }
+  };
+  dialog.showModal();
+  cancel.focus();
 }
 
 function bindClick(id, handler) {
@@ -1002,6 +1458,8 @@ function bindSettingsForm() {
     return;
   }
 
+  form.elements.namedItem("diagnostics.proxy_until_success").addEventListener("change", updateRoutingModeFields);
+  form.elements.namedItem("vpn_health.until_success").addEventListener("change", updateRoutingModeFields);
   form.elements.namedItem("transparent_proxy.mode")?.addEventListener("change", updateRoutingModeFields);
   form.elements.namedItem("transparent_proxy.udp_enabled")?.addEventListener("change", updateRoutingModeFields);
   form.elements.namedItem("transparent_proxy.dns_proxy_enabled")?.addEventListener("change", updateRoutingModeFields);
@@ -1020,42 +1478,35 @@ function bindSettingsForm() {
 }
 
 function bindResourceEditor() {
-  if (!resourceEditor) {
-    return;
+  resourceEditor?.addEventListener("input", syncSidebarResourcesFromEditor);
+  for (const [editor, id] of [[resourceEditor, "add-resource"], [serviceEditor, "add-service"]]) {
+    if (!editor) continue;
+    editor.addEventListener("click", event => {
+      if (!event.target.closest(".remove-resource")) return;
+      const row = event.target.closest(".resource-row");
+      if (editor === serviceEditor) {
+        removeMonitoredService(row);
+        return;
+      }
+      row.remove();
+      syncSidebarResourcesFromEditor();
+    });
+    bindClick(id, () => appendEditorRow(editor).querySelector("input").focus());
   }
-
-  resourceEditor.addEventListener("input", () => {
-    syncSidebarResourcesFromEditor();
-  });
-
-  resourceEditor.addEventListener("click", (event) => {
-    if (!event.target.classList.contains("remove-resource")) {
-      return;
-    }
-
-    const rows = [...resourceEditor.querySelectorAll(".resource-row")];
-    if (rows.length === 1) {
-      renderResourceEditor([normalizeResource({}, 0)]);
-    } else {
-      event.target.closest(".resource-row").remove();
-    }
-    syncSidebarResourcesFromEditor();
-  });
-
-  bindClick("add-resource", () => {
-    const resources = getResourcesFromEditor();
-    resources.push(normalizeResource({}, resources.length));
-    renderResourceEditor(resources);
-    syncSidebarResourcesFromEditor();
-  });
 }
 
 function bindActions() {
-  bindClick("run-check", async () => {
+  bindClick("check-active-mode", async () => {
+    const button = byId("check-active-mode");
+    button.disabled = true;
+    setText("active-mode-result", "Проверяем без изменения настроек…");
     try {
-      await runAction("/api/actions/check", "Проверка завершена.");
+      const report = await fetchJson("/api/network/check", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      setText("active-mode-result", [...new Set([report.mode, report.summary, report.mode_message].filter(Boolean))].join(" · "));
     } catch (error) {
-      setStatusMessage(error.message);
+      setText("active-mode-result", error.message);
+    } finally {
+      button.disabled = form.elements.namedItem("transparent_proxy.mode").value !== currentConfig.transparent_proxy?.mode;
     }
   });
 
@@ -1067,16 +1518,7 @@ function bindActions() {
     }
   });
 
-  bindClick("generate-script", async () => {
-    try {
-      await runAction("/api/actions/generate-script", "Скрипт пересобран.");
-      if (!actionOutput && scriptOutput) {
-        setConsole(scriptOutput, scriptOutput.textContent);
-      }
-    } catch (error) {
-      setStatusMessage(error.message);
-    }
-  });
+  bindClick("generate-script", generateRotationScript);
 
   bindClick("update-project", async () => {
     try {
@@ -1086,13 +1528,7 @@ function bindActions() {
     }
   });
 
-  bindClick("restart-panel", async () => {
-    try {
-      await runPanelRestartFlow(setStatusMessage);
-    } catch (error) {
-      setStatusMessage(error.message);
-    }
-  });
+  bindClick("restart-panel", () => showRestartDialog("panel"));
 
   bindClick("reload-config", async () => {
     try {
@@ -1114,7 +1550,7 @@ function bindActions() {
 
   bindClick("refresh-logs", async () => {
     try {
-      await loadLogs();
+      await Promise.all([loadLogs(), loadState()]);
       setStatusMessage("Логи обновлены.");
     } catch (error) {
       setStatusMessage(error.message);
@@ -1123,8 +1559,10 @@ function bindActions() {
 
   bindClick("clear-logs", async () => {
     try {
+      if(!confirm("Очистить основной и Debug-журналы вместе с архивными копиями?"))return;
       setStatusMessage("Очищаю логи...");
       const result = await fetchJson("/api/actions/clear-logs", { method: "POST" });
+      document.dispatchEvent(new Event("logs-cleared"));
       await Promise.all([loadLogs(), loadState()]);
       setStatusMessage(`Логи очищены.\n\n${JSON.stringify(result, null, 2)}`);
     } catch (error) {
@@ -1141,63 +1579,24 @@ function bindActions() {
     }
   });
 
-  bindClick("vpn-refresh-status", async () => {
-    try {
-      const status = await loadVpnStatus();
-      setVpnMessage(formatVpnStatusText(status));
-    } catch (error) {
-      setVpnMessage(error.message);
-    }
-  });
+  for (const [id, refresh] of [["vpn-refresh-status", loadVpnStatus], ["vpn-refresh-locations", loadVpnLocations]]) {
+    bindClick(id, async () => {
+      const button = byId(id);
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = "Обновление…";
+      try {
+        await refresh();
+      } finally {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    });
+  }
 
-  bindClick("vpn-refresh-locations", async () => {
-    try {
-      const locations = await loadVpnLocations();
-      setVpnMessage(formatVpnLocationsText(locations));
-    } catch (error) {
-      setVpnMessage(error.message);
-    }
-  });
-
-  bindClick("vpn-quick-connect", async () => {
-    try {
-      await runVpnAction(
-        "/api/adguardvpn/connect",
-        {},
-        "Quick connect выполнен.",
-        "Quick connect завершился с ошибкой."
-      );
-    } catch (error) {
-      setVpnMessage(error.message);
-    }
-  });
-
-  bindClick("vpn-connect-selected", async () => {
-    try {
-      const location = vpnLocationSelect?.value?.trim();
-      await runVpnAction(
-        "/api/adguardvpn/connect",
-        location ? { location } : {},
-        location ? `Подключение к ${location} выполнено.` : "Quick connect выполнен.",
-        location ? `Подключение к ${location} завершилось с ошибкой.` : "Quick connect завершился с ошибкой."
-      );
-    } catch (error) {
-      setVpnMessage(error.message);
-    }
-  });
-
-  bindClick("vpn-disconnect", async () => {
-    try {
-      await runVpnAction(
-        "/api/adguardvpn/disconnect",
-        {},
-        "Отключение выполнено.",
-        "Отключение завершилось с ошибкой."
-      );
-    } catch (error) {
-      setVpnMessage(error.message);
-    }
-  });
+  byId("vpn-auto")?.addEventListener("change", syncVpnControls);
+  bindClick("vpn-auto-connect", event => changeVpn("", event.currentTarget));
+  bindClick("vpn-context-action", event => cliAction(cliState, event.currentTarget));
 
   bindClick("autostart-refresh-status", async () => {
     try {
@@ -1248,19 +1647,8 @@ function bindActions() {
   bindClick("automation-refresh-status", async () => {
     try {
       await loadState();
+      document.dispatchEvent(new Event("availability-refresh"));
       setStatusMessage("Статус автоматического режима обновлён.");
-    } catch (error) {
-      setStatusMessage(error.message);
-    }
-  });
-
-  bindClick("automation-toggle", async () => {
-    try {
-      setStatusMessage("Обновляю автоматический режим...");
-      const result = await toggleAutomationMode();
-      setStatusMessage(
-        `${result.message}\n\n${JSON.stringify(result.automation, null, 2)}`
-      );
     } catch (error) {
       setStatusMessage(error.message);
     }
@@ -1301,13 +1689,7 @@ function bindActions() {
     }
   });
 
-  bindClick("restart-panel-settings", async () => {
-    try {
-      await runPanelRestartFlow(setAutostartMessage);
-    } catch (error) {
-      setAutostartMessage(error.message);
-    }
-  });
+  bindClick("restart-panel-settings", () => showRestartDialog("panel"));
 }
 
 async function boot() {
@@ -1328,13 +1710,6 @@ async function boot() {
       loadTransparentProxyStatus(),
       loadNFQueueStatus(),
     ]);
-    if (actionOutput) {
-      setStatusMessage("Панель готова к работе.");
-    }
-    if (vpnOutput && !vpnOutput.textContent.trim()) {
-      const status = await loadVpnStatus();
-      setVpnMessage(formatVpnStatusText(status));
-    }
     if (autostartOutput && !autostartOutput.textContent.trim()) {
       setAutostartMessage("Панель управления автозапуском готова.");
     }
@@ -1350,9 +1725,6 @@ async function boot() {
     if (scriptOutput && !scriptOutput.textContent.trim()) {
       setConsole(scriptOutput, error.message);
     }
-    if (vpnOutput && !vpnOutput.textContent.trim()) {
-      setVpnMessage(error.message);
-    }
     if (autostartOutput && !autostartOutput.textContent.trim()) {
       setAutostartMessage(error.message);
     }
@@ -1363,3 +1735,9 @@ async function boot() {
 }
 
 boot();
+
+function refreshVisibleVpnStatus() {
+  if (!document.hidden) loadVpnStatus();
+}
+setInterval(refreshVisibleVpnStatus, 60000);
+document.addEventListener("visibilitychange", refreshVisibleVpnStatus);

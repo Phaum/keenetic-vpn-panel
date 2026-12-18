@@ -24,7 +24,6 @@
           <a href="/index.html" class="nav-link" data-nav="dashboard">Обзор</a>
           <a href="/settings.html" class="nav-link" data-nav="settings">Параметры</a>
           <a href="/logs.html" class="nav-link" data-nav="logs">Логи</a>
-          <a href="/script.html" class="nav-link" data-nav="script">Авто исполнитель</a>
           <a
             href="https://github.com/Phaum/keenetic-vpn-panel"
             class="nav-link"
@@ -34,16 +33,8 @@
         </nav>
 
         <div class="sidebar-panel">
-          <span class="meta-label">Адрес панели</span>
-          <strong id="sidebar-panel-url">-</strong>
-        </div>
-        <div class="sidebar-panel">
-          <span class="meta-label">Локальных ресурсов</span>
-          <strong id="sidebar-resource-count">-</strong>
-        </div>
-        <div class="sidebar-panel">
-          <span class="meta-label">Последняя рабочая локация</span>
-          <strong id="sidebar-last-good-location">-</strong>
+          <span class="meta-label">Текущая локация VPN</span>
+          <strong id="sidebar-vpn-location" role="status">Проверяем…</strong>
         </div>
 
         <section class="sidebar-links-panel">
@@ -63,18 +54,67 @@
             <p class="topbar-eyebrow">Activity</p>
             <h2>Журнал действий</h2>
             <p class="topbar-copy">
-              Основной лог ротации и, при включении, подробный debug-лог для диагностики.
+              События сервисов, восстановление VPN и отладка. Очистка сохраняет историю восстановления VPN.
             </p>
           </div>
           <div class="action-cluster">
-            <button class="ghost" id="clear-logs">Очистить логи</button>
             <button class="ghost" id="refresh-logs">Обновить логи</button>
-            <button class="ghost" id="refresh-state">Обновить статус</button>
           </div>
         </header>
 
-        <section class="panel">
-          <pre id="logs-output" class="console large-console">Логи ещё не загружены.</pre>
+        <nav class="net-nav log-tabs" aria-label="Разделы логов">
+          <a href="#journal" aria-controls="log-events">События</a>
+          <a href="#routes" aria-controls="log-routes">Маршруты</a>
+          <a href="#technical" aria-controls="log-technical">Технические логи</a>
+          <a href="#net-log-sizes" aria-controls="log-files">Размеры</a>
+        </nav>
+        <p id="action-output" role="status"></p>
+
+        <section class="panel" id="log-events" data-log-pane>
+          <div class="net-row"><h3>Журнал событий</h3><select id="net-period" aria-label="Период"><option value="1">За час</option><option value="24" selected>За сутки</option><option value="168">За неделю</option></select></div>
+          <p class="net-note"><strong>Последняя операция</strong> · <span id="last-operation" role="status">Загрузка…</span></p>
+          <div id="net-feedback" role="status"></div>
+          <div class="net-row"><input type="search" id="net-search" aria-label="Поиск событий" placeholder="Сервис или событие">
+          <label>±5 минут <input type="datetime-local" id="net-time"></label>
+          <label><input id="net-alerts" type="checkbox"> Только уведомления</label></div>
+          <div id="net-events">Загрузка событий…</div><button id="net-more" hidden>Ещё 50 событий</button>
+        </section>
+
+        <section class="panel" id="log-files" data-log-pane hidden>
+          <h3>Размеры журналов</h3>
+          <div id="net-log-sizes-content">Загрузка размеров…</div>
+        </section>
+
+        <section class="panel" id="log-routes" data-log-pane hidden aria-labelledby="monitor-routes-title">
+          <div class="net-row">
+            <h3 id="monitor-routes-title">Доступность ресурсов по маршрутам</h3>
+            <a href="/settings.html#monitoring-config">Мониторинг ресурсов → Сервисы</a>
+          </div>
+          <p class="net-note" id="monitor-status" role="status">Загрузка результатов…</p>
+          <div id="monitor-results" class="monitor-results"></div>
+        </section>
+
+        <section class="panel" id="log-technical" data-log-pane hidden>
+          <div class="net-row">
+            <h3>Технические логи</h3>
+            <div class="action-cluster">
+              <button type="button" class="ghost small" id="technical-debug" disabled>Включить Debug</button>
+              <button type="button" class="ghost small" id="clear-logs" disabled>Очистить основной и Debug-логи</button>
+            </div>
+          </div>
+          <p class="net-note" id="technical-state" role="status"></p>
+          <div class="technical-filters">
+            <select id="technical-source" aria-label="Журнал">
+              <option value="">Все журналы</option><option value="main">Основной</option>
+              <option value="debug">Debug</option><option value="recovery">Восстановление VPN</option>
+            </select>
+            <input id="technical-search" type="search" aria-label="Поиск по логам" placeholder="Поиск по логам">
+            <label class="checkbox-label"><input id="technical-errors" type="checkbox"> Только ошибки</label>
+            <label class="checkbox-label"><input id="technical-raw" type="checkbox"> Исходный текст</label>
+          </div>
+          <p class="net-note" id="technical-count"></p>
+          <p class="monitor-error" id="technical-error" role="alert"></p>
+          <div id="logs-output">Загрузка журналов…</div>
         </section>
       </main>
     </div>

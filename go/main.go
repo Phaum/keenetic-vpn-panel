@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,11 +15,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
 var (
+	panelInstance = now()
+	cliRestartMu  sync.Mutex
 	baseDir, _    = filepath.Abs(".")
 	projectDir, _ = filepath.Abs("..")
 	configPath    = filepath.Join(baseDir, "config.json")
@@ -43,6 +45,9 @@ func commandEnv() []string {
 }
 
 func runCommand(c M, argv []string, timeout int) M {
+	return runCommandContext(context.Background(), c, argv, timeout)
+}
+func runCommandContext(parent context.Context, c M, argv []string, timeout int) M {
 	r := result(false, "Команда завершилась с ошибкой.")
 	r["command"] = argv
 	r["stdout"] = ""
@@ -53,14 +58,16 @@ func runCommand(c M, argv []string, timeout int) M {
 		r["available"] = false
 		return r
 	}
-	if _, e := exec.LookPath(argv[0]); e != nil && !filepath.IsAbs(argv[0]) {
+	if _, e := exec.LookPath(argv[0]); e != nil {
+		r["missing"] = errors.Is(e, os.ErrNotExist) || errors.Is(e, exec.ErrNotFound)
 		r["message"] = fmt.Sprintf("Команда '%s' не найдена в PATH.", argv[0])
 		r["available"] = false
 		return r
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = time.Second
 	cmd.Dir = baseDir
 	cmd.Env = commandEnv()
 	var out, er bytes.Buffer
@@ -71,6 +78,7 @@ func runCommand(c M, argv []string, timeout int) M {
 	r["stderr"] = er.String()
 	r["available"] = true
 	if ctx.Err() == context.DeadlineExceeded {
+		r["timed_out"] = true
 		r["message"] = "Команда превысила таймаут."
 		return r
 	}
@@ -84,15 +92,24 @@ func runCommand(c M, argv []string, timeout int) M {
 	return r
 }
 func runCLI(c M, args ...string) M {
+	return runCLIContext(context.Background(), c, args...)
+}
+func runCLIContext(ctx context.Context, c M, args ...string) M {
 	parts := strings.Fields(str(c, "adguardvpn", "cli_command"))
 	cliMu.Lock()
 	defer cliMu.Unlock()
-	return runCommand(c, append(parts, args...), integer(c, "adguardvpn", "command_timeout"))
+	start := time.Now()
+	r := runCommandContext(ctx, c, append(parts, args...), integer(c, "adguardvpn", "command_timeout"))
+	debugCLI(c, args, r, time.Since(start).Milliseconds())
+	return r
 }
 
 func stripANSI(s string) string { return ansiRE.ReplaceAllString(strings.ReplaceAll(s, "\r", ""), "") }
 func vpnStatus(c M) M {
-	r := runCLI(c, "status")
+	return vpnStatusContext(context.Background(), c)
+}
+func vpnStatusContext(ctx context.Context, c M) M {
+	r := runCLIContext(ctx, c, "status")
 	raw := fmt.Sprint(r["stdout"])
 	clean := stripANSI(raw)
 	p := M{}
@@ -107,7 +124,7 @@ func vpnStatus(c M) M {
 		location = ""
 	}
 	mode, listener := "", ""
-	re := regexp.MustCompile(`(?i)^Connected to\s+(.+?)\s+in\s+(.+?)\s+mode,\s+listening on\s+(.+)$`)
+	re := regexp.MustCompile(`(?i)^Connected to\s+(.+?)\s+in\s+(.+?)\s+mode(?:,\s+listening on\s+(.+))?$`)
 	lines := strings.Split(clean, "\n")
 	if len(lines) > 0 {
 		if m := re.FindStringSubmatch(strings.TrimSpace(lines[0])); m != nil {
@@ -123,6 +140,9 @@ func vpnStatus(c M) M {
 	if location != "" {
 		r["location"] = location
 	}
+	if mode == "" {
+		mode = stringValue(p, "mode", "")
+	}
 	r["mode"] = nil
 	if mode != "" {
 		r["mode"] = mode
@@ -137,14 +157,13 @@ func vpnStatus(c M) M {
 	r["clean_raw"] = clean
 	r["parsed"] = p
 	setState("last_vpn_status", r)
-	if connected && location != "" {
-		_ = os.MkdirAll(filepath.Dir(str(c, "paths", "good_file")), 0755)
-		_ = os.WriteFile(str(c, "paths", "good_file"), []byte(location+"\n"), 0644)
-	}
 	return r
 }
 func vpnLocations(c M) M {
-	r := runCLI(c, "list-locations")
+	return vpnLocationsContext(context.Background(), c)
+}
+func vpnLocationsContext(ctx context.Context, c M) M {
+	r := runCLIContext(ctx, c, "list-locations")
 	clean := stripANSI(fmt.Sprint(r["stdout"]))
 	items := []any{}
 	header := false
@@ -181,47 +200,6 @@ func vpnLocations(c M) M {
 	return r
 }
 
-func httpCheck(c M) M {
-	attempts := []any{}
-	client := &http.Client{Timeout: time.Duration(integer(c, "vpn", "timeout")) * time.Second}
-	retries := integer(c, "vpn", "check_retries")
-	for i := 1; i <= retries; i++ {
-		start := time.Now()
-		a := M{"attempt": i, "started_at": now(), "success": false}
-		req, e := http.NewRequest(http.MethodGet, str(c, "vpn", "test_url"), nil)
-		if e == nil {
-			req.Header.Set("User-Agent", "Mozilla/5.0")
-			var resp *http.Response
-			resp, e = client.Do(req)
-			if e == nil {
-				body, _ := io.ReadAll(resp.Body)
-				resp.Body.Close()
-				ok := (resp.StatusCode == 200 || resp.StatusCode == 301 || resp.StatusCode == 302) && strings.Contains(string(body), str(c, "vpn", "expected_text"))
-				a["status_code"] = resp.StatusCode
-				a["contains_expected_text"] = strings.Contains(string(body), str(c, "vpn", "expected_text"))
-				a["duration_ms"] = float64(time.Since(start).Microseconds()) / 1000
-				a["success"] = ok
-				if ok {
-					attempts = append(attempts, a)
-					r := M{"success": true, "message": "Ресурс доступен и ожидаемый текст найден.", "attempts": attempts, "checked_at": now()}
-					setState("last_check", r)
-					return r
-				}
-			}
-		}
-		if e != nil {
-			a["message"] = e.Error()
-		}
-		attempts = append(attempts, a)
-		if i < retries {
-			time.Sleep(time.Duration(integer(c, "vpn", "check_retry_delay")) * time.Second)
-		}
-	}
-	r := M{"success": false, "message": "Ресурс недоступен после всех попыток.", "attempts": attempts, "checked_at": now()}
-	setState("last_check", r)
-	return r
-}
-
 func connectVPN(c M, location string) M {
 	args := []string{"connect"}
 	if location != "" {
@@ -246,38 +224,25 @@ func disconnectVPN(c M) M {
 func rotate(c M, trigger string) M {
 	actionMu.Lock()
 	defer actionMu.Unlock()
-	initial := httpCheck(c)
-	if initial["success"].(bool) {
-		r := M{"success": true, "message": "Ресурс уже доступен, переключение не потребовалось.", "executed_at": now(), "initial_check": initial, "attempts": []any{}, "trigger": trigger, "runner": "go-native", "returncode": 0}
-		setState("last_rotation", r)
-		return r
-	}
-	locs := vpnLocations(c)
-	attempts := []any{}
-	for _, v := range locs["items"].([]any) {
-		loc := fmt.Sprint(v.(M)["city"])
-		d := disconnectVPN(c)
-		time.Sleep(3 * time.Second)
-		cn := connectVPN(c, loc)
-		time.Sleep(time.Duration(integer(c, "vpn", "switch_delay")) * time.Second)
-		check := httpCheck(c)
-		a := M{"location": loc, "disconnect": d, "connect": cn, "check": check, "success": check["success"]}
-		attempts = append(attempts, a)
-		if check["success"].(bool) {
-			r := M{"success": true, "message": "Ресурс восстановлен через " + loc + ".", "executed_at": now(), "initial_check": initial, "attempts": attempts, "locations": locs, "trigger": trigger, "runner": "go-native", "returncode": 0}
-			setState("last_rotation", r)
-			return r
-		}
-	}
-	r := M{"success": false, "message": "Не удалось подобрать рабочую локацию.", "executed_at": now(), "initial_check": initial, "attempts": attempts, "locations": locs, "trigger": trigger, "runner": "go-native", "returncode": 1}
-	setState("last_rotation", r)
-	return r
+	return vpnHealthCycle(c, true, trigger)
 }
 
 func tail(path string, n int) string {
-	b, e := os.ReadFile(path)
+	f, e := os.Open(path)
 	if e != nil {
 		return ""
+	}
+	defer f.Close()
+	const maxTail = 256 << 10
+	offset := int64(0)
+	if st, e := f.Stat(); e == nil && st.Size() > maxTail {
+		offset = st.Size() - maxTail
+	}
+	b, _ := io.ReadAll(io.NewSectionReader(f, offset, maxTail))
+	if offset > 0 {
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
+			b = b[i+1:]
+		}
 	}
 	x := strings.Split(strings.TrimSpace(string(b)), "\n")
 	if len(x) > n {
@@ -330,7 +295,17 @@ func readBody(r *http.Request) (M, error) {
 	}
 	return m, e
 }
+
+var configActionMu sync.Mutex
+
 func handler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		switch r.URL.Path {
+		case "/api/network/device/route", "/api/network/settings", "/api/backups/restore", "/api/config", "/api/setup/complete", "/api/automation/update", "/api/resources/settings", "/api/logs/debug":
+			configActionMu.Lock()
+			defer configActionMu.Unlock()
+		}
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -346,6 +321,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if strings.HasPrefix(r.URL.Path, "/api/network") {
+			operations(w, r, c, nil)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/config":
 			jsonOut(w, 200, c)
@@ -353,7 +332,19 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/setup/status":
 			jsonOut(w, 200, setupStatus(c))
 			return
+		case "/api/restart/status":
+			w.Header().Set("Cache-Control", "no-store")
+			stateMu.RLock()
+			job := state["cli_restart"]
+			stateMu.RUnlock()
+			jsonOut(w, 200, M{"instance": panelInstance, "cli": job})
+			return
+		case "/api/updates/status":
+			w.Header().Set("Cache-Control", "no-store")
+			jsonOut(w, 200, updateStatus())
+			return
 		case "/api/updates/check":
+			w.Header().Set("Cache-Control", "no-store")
 			jsonOut(w, 200, checkUpdates(c))
 			return
 		case "/api/adguardvpn/login/status":
@@ -366,13 +357,39 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 200, collectState(c))
 			return
 		case "/api/adguardvpn/status":
-			jsonOut(w, 200, vpnStatus(c))
+			jsonOut(w, 200, panelVPNStatus(c))
 			return
 		case "/api/adguardvpn/locations":
 			jsonOut(w, 200, vpnLocations(c))
 			return
+		case "/api/actions/check":
+			stateMu.RLock()
+			job := state["manual_probe"]
+			stateMu.RUnlock()
+			jsonOut(w, 200, job)
+			return
+		case "/api/automation/availability":
+			w.Header().Set("Cache-Control", "no-store")
+			stateMu.RLock()
+			status := state["availability"]
+			stateMu.RUnlock()
+			jsonOut(w, 200, status)
+			return
 		case "/api/automation/status":
 			jsonOut(w, 200, automationStatus(c))
+			return
+		case "/api/resources/nf-history":
+			jsonOut(w, 200, nfDetailHistory(r.URL.Query().Get("domain")))
+			return
+		case "/api/resources/nf-audit":
+			jsonOut(w, 200, nfSnapshot())
+			return
+		case "/api/resources/status":
+			s := snapshot()
+			jsonOut(w, 200, M{"job": s["service_job"], "running": s["resource_checks_running"], "last_result": s["last_resource_checks"]})
+			return
+		case "/api/resources/discovery":
+			jsonOut(w, 200, discoverResources(c))
 			return
 		case "/api/autostart/status":
 			jsonOut(w, 200, autostartStatus(c))
@@ -394,11 +411,19 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			kind := r.URL.Query().Get("kind")
 			if kind == "debug" {
 				p := str(c, "logging", "debug_log_file")
-				jsonOut(w, 200, M{"content": tail(p, 200), "path": p, "kind": "debug", "debug_enabled": boolean(c, "logging", "debug_enabled")})
+				jsonOut(w, 200, M{"content": tail(p, 200), "path": p, "exists": fileExists(p), "kind": "debug", "debug_enabled": boolean(c, "logging", "debug_enabled")})
 			} else {
 				p := str(c, "paths", "log_file")
 				dp := str(c, "logging", "debug_log_file")
-				jsonOut(w, 200, M{"content": tail(p, 200), "path": p, "kind": "main", "debug": M{"content": tail(dp, 200), "path": dp, "enabled": boolean(c, "logging", "debug_enabled")}})
+				rp := vpnRecoveryLogPath()
+				stateMu.RLock()
+				debugErr := state["debug_log_error"]
+				stateMu.RUnlock()
+				jsonOut(w, 200, M{"debug_error": debugErr, "trial": c["trial"] == true,
+					"content": tail(p, 200), "path": p, "exists": fileExists(p), "kind": "main",
+					"debug":    M{"content": tail(dp, 200), "path": dp, "exists": fileExists(dp), "enabled": boolean(c, "logging", "debug_enabled")},
+					"recovery": M{"content": tail(rp, 200), "path": rp, "exists": fileExists(rp)},
+				})
 			}
 			return
 		}
@@ -409,7 +434,21 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 400, M{"error": e.Error()})
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/network") {
+			operations(w, r, c, b)
+			return
+		}
 		switch r.URL.Path {
+		case "/api/backups/restore":
+			b, e = readBackup(fmt.Sprint(b["name"]))
+			if e != nil {
+				jsonOut(w, 400, M{"error": e.Error()})
+				return
+			}
+			fallthrough
+		case "/api/config":
+			applyPanelConfig(w, c, b, r.URL.Path == "/api/backups/restore")
+			return
 		case "/api/setup/complete":
 			result, err := completeSetup(c, b)
 			if err != nil {
@@ -429,50 +468,104 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			}
 			jsonOut(w, status, result)
 			return
-		case "/api/config":
-			n, e := validateConfig(b)
-			if e != nil {
-				jsonOut(w, 400, M{"error": e.Error()})
-				return
-			}
-			var previousCleanup any
-			if str(c, "transparent_proxy", "mode") != str(n, "transparent_proxy", "mode") && str(c, "transparent_proxy", "mode") != "router-only" {
-				previousCleanup = stopProxy(c, "mode-change")
-			}
-			if e = saveConfig(n); e != nil {
-				jsonOut(w, 500, M{"error": e.Error()})
-				return
-			}
-			g := generateArtifacts(n)
-			notify()
-			jsonOut(w, 200, M{"config": n, "generation": g, "previous_mode_cleanup": previousCleanup, "transparent_proxy": reconcileProxy(n, vpnStatus(n), "config-save")})
-			return
 		case "/api/actions/generate-script":
 			jsonOut(w, 200, generateArtifacts(c))
 			return
 		case "/api/actions/check":
-			jsonOut(w, 200, httpCheck(c))
+			startManualProbe(w, c, b)
+			return
+		case "/api/resources/check":
+			if _, present := b["ids"]; present || b["configured"] == true || b["nf_audit"] == true {
+				startServiceCheck(w, c, b)
+				return
+			}
+			go runResourceChecks(c)
+			jsonOut(w, 202, result(true, "Проверка сервисов запущена."))
+			return
+		case "/api/logs/debug":
+			debugToggle(w, c, b)
+			return
+		case "/api/resources/settings":
+			applyServiceSettings(w, c, b)
+			return
+		case "/api/resources/prepare":
+			jsonOut(w, 200, prepareMonitoring(c))
 			return
 		case "/api/actions/rotate":
-			jsonOut(w, 200, rotate(c, "manual"))
+			if !actionMu.TryLock() {
+				jsonOut(w, 409, M{"error": "Другая операция с VPN уже выполняется."})
+				return
+			}
+			setState("vpn_recovery_running", true)
+			go func() {
+				defer actionMu.Unlock()
+				defer setState("vpn_recovery_running", false)
+				vpnHealthCycle(c, true, "manual")
+			}()
+			jsonOut(w, 202, result(true, "Проверка и восстановление VPN запущены. Результат появится в статусе ротации."))
 			return
 		case "/api/actions/clear-logs":
 			jsonOut(w, 200, clearLogs(c))
 			return
 		case "/api/automation/update":
-			jsonOut(w, 200, updateAutomation(c, b))
+			updated := updateAutomation(c, b)
+			status := 200
+			if updated["success"] != true {
+				status = 400
+			}
+			jsonOut(w, status, updated)
+			return
+		case "/api/adguardvpn/restart":
+			if b["async"] == true {
+				if !cliRestartMu.TryLock() {
+					jsonOut(w, 409, M{"error": "Перезагрузка CLI уже выполняется."})
+					return
+				}
+				id := now()
+				setState("cli_restart", M{"id": id, "running": true})
+				go func() {
+					defer cliRestartMu.Unlock()
+					out := restartCLIWithOptions(c, b["recover_unresponsive"] == true)
+					setState("cli_restart", M{"id": id, "running": false, "success": out["success"], "message": out["message"]})
+				}()
+				jsonOut(w, 202, M{"id": id, "instance": panelInstance})
+				return
+			}
+			jsonOut(w, 200, restartCLI(c))
 			return
 		case "/api/adguardvpn/connect":
-			jsonOut(w, 200, connectVPN(c, strings.TrimSpace(fmt.Sprint(b["location"]))))
+			jsonOut(w, 200, manualVPNAction(c, strings.TrimSpace(fmt.Sprint(b["location"])), false))
 			return
 		case "/api/adguardvpn/disconnect":
-			jsonOut(w, 200, disconnectVPN(c))
+			jsonOut(w, 200, manualVPNAction(c, "", true))
 			return
-		case "/api/transparent-proxy/sync":
-			jsonOut(w, 200, syncProxy(c, vpnStatus(c), "api"))
-			return
-		case "/api/transparent-proxy/stop":
-			jsonOut(w, 200, stopProxy(c, "api"))
+		case "/api/transparent-proxy/sync", "/api/transparent-proxy/stop":
+			if !actionMu.TryLock() {
+				jsonOut(w, 409, M{"error": "Выполняется восстановление или изменение VPN."})
+				return
+			}
+			defer actionMu.Unlock()
+			cancelResourceChecks()
+			vpnTrafficMu.Lock()
+			defer vpnTrafficMu.Unlock()
+			s := loadVPNRecoveryState()
+			var action M
+			if r.URL.Path == "/api/transparent-proxy/stop" {
+				action = stopProxy(c, "api")
+				if action["success"] == true {
+					s.StoppedMode = str(c, "transparent_proxy", "mode")
+				}
+			} else {
+				action = syncProxy(c, vpnStatus(c), "api")
+				if action["success"] == true {
+					s.StoppedMode = ""
+				}
+			}
+			s.Failures = 0
+			if err := saveVPNRecoveryState(s); err != nil {
+				action["persistence_error"] = err.Error()
+			}
+			jsonOut(w, 200, action)
 			return
 		case "/api/autostart/apply":
 			jsonOut(w, 200, applyAutostart(c, b["start_now"] == true))
@@ -480,11 +573,21 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		case "/api/autostart/remove":
 			jsonOut(w, 200, removeAutostart(c, b["stop_now"] != false))
 			return
-		case "/api/actions/update-project":
-			jsonOut(w, 200, runCommand(c, []string{filepath.Join(baseDir, "install", "update.sh")}, 900))
+		case "/api/actions/update-project", "/api/actions/update-cli":
+			if r.Header.Get("X-Panel-Update") != "confirm" {
+				jsonOut(w, 403, M{"error": "Подтвердите установку в окне обновлений."})
+				return
+			}
+			component := "panel"
+			if r.URL.Path == "/api/actions/update-cli" {
+				component = "cli"
+			}
+			startUpdate(w, c, component, fmt.Sprint(b["version"]))
 			return
 		case "/api/actions/restart-panel":
-			jsonOut(w, 200, scheduleRestart(c))
+			out := scheduleRestart(c)
+			out["instance"] = panelInstance
+			jsonOut(w, 200, out)
 			return
 		}
 	}
@@ -501,18 +604,22 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		if path == "/app.js" {
 			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
+			var bundle bytes.Buffer
 			for _, asset := range []string{
 				filepath.Join(projectDir, "web", "app.js"),
 				filepath.Join(baseDir, "web", "ui.js"),
+				filepath.Join(projectDir, "web", "monitor.js"),
+				filepath.Join(projectDir, "web", "network.js"),
 			} {
 				content, err := os.ReadFile(asset)
 				if err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}
-				_, _ = w.Write(content)
-				_, _ = w.Write([]byte("\n"))
+				bundle.Write(content)
+				bundle.WriteByte('\n')
 			}
+			_, _ = bundle.WriteTo(w)
 			return
 		}
 		root := filepath.Join(projectDir, "web")
@@ -531,6 +638,17 @@ func handler(w http.ResponseWriter, r *http.Request) {
 }
 
 func notify() {
+	refreshAvailability()
+	select {
+	case diagWake <- struct{}{}:
+	default:
+	}
+	cancelResourceChecks()
+	cancelVPNHealth()
+	select {
+	case vpnHealthWake <- struct{}{}:
+	default:
+	}
 	select {
 	case wake <- struct{}{}:
 	default:
@@ -557,8 +675,9 @@ func automation() {
 			rt["loop_running"] = true
 			rt["last_started_at"] = now()
 			stateMu.Unlock()
-			r := rotate(c, "automation")
+			r := runResourceChecks(c)
 			setState("last_automation_action", r)
+			sampleAutomation("services", serviceIssue(r), false)
 			stateMu.Lock()
 			rt = section(state, "automation_runtime")
 			rt["loop_running"] = false
@@ -567,32 +686,69 @@ func automation() {
 			rt["next_check_at"] = time.Now().Add(d).UTC().Format(time.RFC3339Nano)
 			stateMu.Unlock()
 		}
-		select {
-		case <-time.After(d):
-		case <-wake:
-		}
+		waitForServiceCycle(c, time.Now().Add(d))
 	}
 }
-func updateAutomation(c, b M) M {
+func updateAutomation(current, b M) M {
+	c := clone(current).(M)
 	a := section(c, "automation")
-	if v, ok := b["enabled"].(bool); ok {
-		a["enabled"] = v
+	copySettings(a, b, "enabled")
+	for name, keys := range map[string][]string{"monitoring": {"auto_add", "auto_add_threshold"}, "diagnostics": {"enabled", "interval"}, "vpn_health": {"scheduled", "check_interval"}} {
+		if raw, present := b[name]; present {
+			values, ok := raw.(M)
+			if !ok {
+				return M{"success": false, "error": "Некорректное расписание " + name}
+			}
+			copySettings(section(c, name), values, keys...)
+		}
 	}
 	if v := b["check_interval"]; v != nil {
 		n, _ := strconv.Atoi(fmt.Sprint(v))
-		if f, ok := v.(float64); ok {
+		if f, ok := v.(float64); ok && f == float64(int(f)) {
 			n = int(f)
 		}
-		if n <= 0 {
-			return M{"success": false, "message": "Интервал должен быть больше нуля."}
+		if n <= 0 || n > 86400 {
+			return M{"success": false, "error": "Интервал должен быть целым числом от 1 до 86400 секунд."}
 		}
 		a["check_interval"] = n
 	}
-	_ = saveConfig(c)
-	notify()
-	return M{"success": true, "message": "Настройки автоматизации обновлены.", "config": a, "status": automationStatus(c), "updated_at": now()}
+	validated, err := validateConfig(c)
+	if err != nil {
+		return M{"success": false, "error": err.Error()}
+	}
+	if err := saveConfig(validated); err != nil {
+		return M{"success": false, "error": err.Error()}
+	}
+	refreshAvailability()
+	// Only restart timers whose schedule changed.
+	for _, timer := range []struct {
+		name, flag, interval string
+		wakeup               chan struct{}
+	}{
+		{"automation", "enabled", "check_interval", wake},
+		{"diagnostics", "enabled", "interval", diagWake},
+		{"vpn_health", "scheduled", "check_interval", vpnHealthWake},
+	} {
+		if boolean(current, timer.name, timer.flag) == boolean(validated, timer.name, timer.flag) &&
+			integer(current, timer.name, timer.interval) == integer(validated, timer.name, timer.interval) {
+			continue
+		}
+		switch timer.name {
+		case "automation":
+			cancelResourceChecks()
+		case "vpn_health":
+			cancelVPNHealth()
+		}
+		select {
+		case timer.wakeup <- struct{}{}:
+		default:
+		}
+	}
+	return M{"success": true, "message": "Расписания проверок сохранены.", "config": a, "status": automationStatus(c), "automation": automationStatus(c), "updated_at": now()}
 }
 func clearLogs(c M) M {
+	debugMu.Lock()
+	defer debugMu.Unlock()
 	cleared := []string{}
 	for _, p := range []string{str(c, "paths", "log_file"), str(c, "logging", "debug_log_file")} {
 		_ = os.MkdirAll(filepath.Dir(p), 0755)
@@ -628,7 +784,7 @@ func scheduleRestart(c M) M {
 	}
 	cmd.Dir = baseDir
 	cmd.Env = commandEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = detachedAttributes()
 	if err := cmd.Start(); err != nil {
 		return M{"success": false, "message": "Не удалось запустить helper перезапуска: " + err.Error(), "executed_at": now(), "restart_method": method}
 	}
@@ -659,6 +815,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
 	}
+	if len(os.Args) == 3 && os.Args[1] == "trial" {
+		if e = serveTrial(c, os.Args[2]); e != nil {
+			fmt.Fprintln(os.Stderr, e)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		var r M
 		switch os.Args[1] {
@@ -668,6 +831,19 @@ func main() {
 			r = syncProxy(c, vpnStatus(c), "cli")
 		case "stop-transparent-proxy":
 			r = stopProxy(c, "cli")
+		case "check-resources":
+			r = runResourceChecks(c)
+		case "check-vpn-health":
+			check := inspectMode(context.Background(), c)
+			isp := probeVPNHealth(context.Background(), c, false)
+			r = M{"success": !check.blocked && check.target == "", "vpn": check.report, "isp": isp, "component": check.target, "message": check.message}
+		case "prepare-resource-checks":
+			r = prepareMonitoring(c)
+		case "stop-resource-routing":
+			r = stopServiceRouting(c)
+			if r["success"] == true {
+				r = removeMonitoringPaths(c)
+			}
 		case "migrate-config":
 			fmt.Fprintln(os.Stderr, "usage: keenetic-vpn-panel migrate-config SOURCE_CONFIG")
 			os.Exit(2)
@@ -682,20 +858,36 @@ func main() {
 		return
 	}
 	generateArtifacts(c)
+	if _, err := os.Stat(filepath.Join(baseDir, "generated", "monitoring-prepared")); err == nil {
+		prepareMonitoring(c)
+		if boolean(c, "monitoring", "manage_routes") {
+			setState("monitoring_restore", applyServiceRoutes(c, savedServiceReports(c)))
+		}
+	}
 	go automation()
+	go vpnHealthAutomation()
+	go deliverEvents()
+	go networkAutomation()
 	addr := fmt.Sprintf("%s:%d", str(c, "panel", "host"), integer(c, "panel", "port"))
+	if e = servePanel(addr, handler); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
+func servePanel(addr string, h http.HandlerFunc) error {
+	go watchAvailability()
 	fmt.Printf("VPN panel running on http://%s\n", addr)
 	s := &http.Server{
 		Addr:              addr,
-		Handler:           http.HandlerFunc(handler),
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	if e = s.ListenAndServe(); e != nil && e != http.ErrServerClosed {
-		fmt.Fprintln(os.Stderr, e)
-		os.Exit(1)
+	if err := s.ListenAndServe(); err != http.ErrServerClosed {
+		return err
 	}
+	return nil
 }

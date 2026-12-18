@@ -24,7 +24,6 @@
           <a href="/index.html" class="nav-link" data-nav="dashboard">Обзор</a>
           <a href="/settings.html" class="nav-link" data-nav="settings">Параметры</a>
           <a href="/logs.html" class="nav-link" data-nav="logs">Логи</a>
-          <a href="/script.html" class="nav-link" data-nav="script">Авто исполнитель</a>
           <a
             href="https://github.com/Phaum/keenetic-vpn-panel"
             class="nav-link"
@@ -34,16 +33,8 @@
         </nav>
 
         <div class="sidebar-panel">
-          <span class="meta-label">Адрес панели</span>
-          <strong id="sidebar-panel-url">-</strong>
-        </div>
-        <div class="sidebar-panel">
-          <span class="meta-label">Локальных ресурсов</span>
-          <strong id="sidebar-resource-count">-</strong>
-        </div>
-        <div class="sidebar-panel">
-          <span class="meta-label">Последняя рабочая локация</span>
-          <strong id="sidebar-last-good-location">-</strong>
+          <span class="meta-label">Текущая локация VPN</span>
+          <strong id="sidebar-vpn-location" role="status">Проверяем…</strong>
         </div>
 
         <section class="sidebar-links-panel">
@@ -59,137 +50,95 @@
 
       <main class="workspace">
         <header class="topbar">
-          <div>
-            <h2>Панель управления Adguard CLI</h2>
-          </div>
+          <h2>Обзор</h2>
           <div class="action-cluster">
-            <button class="primary" id="run-check">Проверить ресурс</button>
             <button class="ghost" id="update-project">Обновить с GitHub</button>
             <button class="ghost" id="restart-panel">Перезагрузить панель</button>
           </div>
         </header>
-
-        <section class="status-strip">
-          <article class="status-card">
-            <span class="meta-label">Последняя проверка</span>
-            <p id="last-check-summary">Нет данных</p>
-          </article>
-          <article class="status-card">
-            <span class="meta-label">Последний запуск ротации</span>
-            <p id="last-rotation-summary">Нет данных</p>
-          </article>
-          <article class="status-card">
-            <span class="meta-label">Последняя генерация</span>
-            <p id="last-generation-summary">Нет данных</p>
-          </article>
-          <article class="status-card">
-            <span class="meta-label">Авто-режим</span>
-            <p id="automation-status-summary">Нет данных</p>
-          </article>
-          <article class="status-card">
-            <span class="meta-label">Следующая автопроверка</span>
-            <p id="automation-next-check">Нет данных</p>
-          </article>
-          <article class="status-card">
-            <span class="meta-label">Последнее обновление</span>
-            <p id="last-update-summary">Нет данных</p>
-          </article>
-          <article class="status-card">
-            <span class="meta-label">Transparent proxy</span>
-            <p id="transparent-proxy-summary">Нет данных</p>
-          </article>
-          <article class="status-card compact">
-            <span class="meta-label">Состояние панели</span>
-            <p id="panel-url">-</p>
-            <button class="ghost small" id="refresh-state">Обновить</button>
-          </article>
+        <div id="net-feedback" role="status"></div>
+        <div id="overview-alerts" role="status"></div>
+        <section class="panel overview" id="net-summary">
+          <div class="brief-row">
+            <h3 id="net-headline" aria-live="polite">Загрузка состояния сети…</h3>
+            <div class="action-cluster">
+              <button type="button" class="ghost" id="net-configure">Настроить</button>
+              <button type="button" class="primary" id="net-run">Проверить сеть</button>
+              <a href="/network.html#history">История →</a>
+            </div>
+          </div>
+          <div id="net-results" aria-live="polite"></div>
         </section>
-
-        <section class="panel">
-          <div class="section-head">
-            <div>
-              <p class="section-eyebrow">Automation</p>
-              <h3>Фоновая автопроверка</h3>
-            </div>
-            <div class="section-actions">
-              <button class="ghost small" id="automation-refresh-status">Обновить статус</button>
-            </div>
+        <section class="panel vpn-main">
+          <div class="brief-row">
+            <h3>AdGuard VPN</h3>
+            <div><strong id="vpn-current-location">—</strong> · <span id="vpn-connected-status">Загрузка…</span></div>
           </div>
-          <pre id="automation-last-action" class="console compact-console">Нет данных.</pre>
+          <div id="vpn-feedback" role="status"></div>
+          <section class="vpn-commands">
+            <div class="vpn-panes">
+              <section class="vpn-pane">
+                <div class="brief-row">
+                  <h4>Подключение</h4>
+                  <button class="ghost small" id="vpn-refresh-status" aria-controls="vpn-status-output">Обновить статус</button>
+                </div>
+                <div id="vpn-status-output" role="status">
+                  <strong id="vpn-state">Загрузка статуса…</strong>
+                  <dl class="vpn-facts">
+                    <div><dt>Локация</dt><dd id="vpn-city">—</dd></div>
+                    <div><dt>Режим</dt><dd id="vpn-mode">—</dd></div>
+                    <div><dt>Адрес прокси</dt><dd id="vpn-listener">—</dd></div>
+                    <div><dt>AdGuard VPN CLI</dt><dd id="vpn-cli-availability">—</dd></div>
+                    <div><dt>Последняя операция</dt><dd id="vpn-last-action">—</dd></div>
+                  </dl>
+                  <div class="vpn-error" id="vpn-status-error"></div>
+                </div>
+                <button type="button" class="ghost small" id="vpn-context-action" hidden disabled>Отключить VPN</button>
+              </section>
+              <section class="vpn-pane">
+                <div class="brief-row">
+                  <h4>Локации <span id="vpn-count" aria-live="polite"></span></h4>
+                  <button class="ghost small" id="vpn-refresh-locations" aria-controls="vpn-locations-output">Обновить локации</button>
+                </div>
+                <input type="search" id="vpn-search" placeholder="Страна, город или код" aria-label="Поиск по стране, городу или коду" aria-controls="vpn-locations-output">
+                <div id="vpn-locations-output">
+                  <div id="vpn-list-note" role="status">Загрузка локаций…</div>
+                  <table hidden aria-label="Локации VPN">
+                    <thead><tr><th scope="col">Страна</th><th scope="col">Город</th><th scope="col">Пинг, мс</th><th scope="col" aria-label="Подключение"></th></tr></thead>
+                    <tbody>
+                      <tr>
+                        <td colspan="3"><label class="checkbox-label"><input type="checkbox" id="vpn-auto" checked disabled> Автоматически</label></td>
+                        <td><button type="button" class="ghost small" id="vpn-auto-connect" disabled aria-label="Подключить автоматически">Подключить</button></td>
+                      </tr>
+                    </tbody>
+                    <tbody id="vpn-rows"></tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+            <pre id="vpn-output" class="console compact-console"></pre>
+          </section>
         </section>
-
-        <section class="panel">
-          <div class="section-head">
-            <div>
-              <p class="section-eyebrow">AdGuard VPN CLI</p>
-              <h3>Прямое управление VPN</h3>
-            </div>
-            <div class="section-actions">
-              <button class="ghost" id="vpn-refresh-status">Обновить статус</button>
-              <button class="ghost" id="vpn-refresh-locations">Обновить локации</button>
+        <div id="net-exceptions"></div>
+        <section class="panel overview" id="automation-overview" aria-labelledby="automation-heading">
+          <div class="brief-row">
+            <h3 id="automation-heading">Автоматизация <span id="net-auto-count"></span></h3>
+            <div class="action-cluster">
+              <button type="button" class="ghost small" id="net-services">Проверить сервисы</button>
+              <a href="/logs.html#journal">Журнал</a>
+              <a href="/settings.html#automation-config">Настроить →</a>
             </div>
           </div>
-
-          <div class="vpn-grid">
-            <article class="vpn-card">
-              <span class="meta-label">Состояние CLI:</span>
-              <strong id="vpn-cli-availability">-</strong>
-            </article>
-            <article class="vpn-card">
-              <span class="meta-label">Статус:</span>
-              <strong id="vpn-connected-status">-</strong>
-            </article>
-            <article class="vpn-card">
-              <span class="meta-label">Текущая локация:</span>
-              <strong id="vpn-current-location">-</strong>
-            </article>
-            <article class="vpn-card">
-              <span class="meta-label">Последняя CLI-операция:</span>
-              <strong id="vpn-last-action">-</strong>
-            </article>
+          <p class="net-note" id="net-auto-summary" role="status">Загрузка сводки…</p>
+          <div id="net-schedules" role="group" aria-label="Расписания проверок" hidden>
+            <span>Расписания</span>
+            <button type="button" class="ghost small" data-schedule="network" disabled>Сеть</button>
+            <button type="button" class="ghost small" data-schedule="services" disabled>Сервисы</button>
+            <button type="button" class="ghost small" data-schedule="vpn" disabled>VPN</button>
+            <small id="net-auto-trial" hidden>Тестовый режим · только просмотр расписаний</small>
           </div>
-
-          <div class="vpn-control-row">
-            <label class="vpn-select-block">
-              Локация для подключения
-              <select id="vpn-location-select">
-                <option value="">Quick connect</option>
-              </select>
-            </label>
-            <div class="action-cluster left">
-              <button class="primary" id="vpn-connect-selected">Подключить</button>
-              <button id="vpn-quick-connect">Quick connect</button>
-              <button class="ghost" id="vpn-disconnect">Отключить</button>
-            </div>
-          </div>
-
-          <pre id="vpn-output" class="console compact-console">Ожидание команд adguardvpn-cli.</pre>
-        </section>
-
-        <section class="panel">
-          <div class="section-head">
-            <div>
-              <p class="section-eyebrow">Activity</p>
-              <h3>Результат последней операции</h3>
-            </div>
-          </div>
-          <pre id="action-output" class="console compact-console">Ожидание действий.</pre>
-        </section>
-
-        <section class="panel">
-          <div class="section-head">
-            <div>
-              <p class="section-eyebrow">Transparent proxy</p>
-              <h3>redsocks и iptables</h3>
-            </div>
-            <div class="section-actions">
-              <button class="ghost small" id="transparent-proxy-refresh-status">Обновить статус</button>
-              <button class="ghost small" id="transparent-proxy-sync">Синхронизировать</button>
-              <button class="ghost small" id="transparent-proxy-stop">Остановить</button>
-            </div>
-          </div>
-          <p class="meta-label">Последнее действие: <strong id="transparent-proxy-last-action">Нет данных</strong></p>
-          <pre id="transparent-proxy-output" class="console compact-console">Transparent proxy ещё не загружен.</pre>
+          <p class="net-note" id="net-auto-next" hidden></p>
+          <div id="net-auto-feedback" role="status"></div>
         </section>
       </main>
     </div>

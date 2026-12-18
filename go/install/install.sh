@@ -59,6 +59,7 @@ if [ ! -d /opt ] || ! need_cmd opkg; then
 fi
 [ "$APP_DIR" != "$OLD_APP_DIR" ] || { echo "Ошибка: APP_DIR и OLD_APP_DIR не должны совпадать." >&2; exit 1; }
 
+if [ -z "${LOCAL_SOURCE:-}" ]; then
 echo "Обновление индекса пакетов Entware..."
 run_opkg update || { echo "Ошибка: opkg update не завершился за ${OPKG_TIMEOUT} сек. или вернул ошибку." >&2; exit 1; }
 install_pkg_if_available ca-certificates
@@ -66,6 +67,7 @@ if ! need_cmd curl && ! need_cmd wget; then install_pkg_if_available wget-ssl; f
 install_pkg_if_available ip-full
 install_pkg_if_available ipset
 install_pkg_if_available redsocks
+fi
 
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -83,7 +85,11 @@ mkdir -p "$TMP_DIR" "$APP_ROOT" "$BACKUP_ROOT" "$(dirname "$INIT_SCRIPT")" "$(di
 
 SOURCE_ARCHIVE="${TMP_DIR}/source.tar.gz"
 echo "Загрузка source bundle Go-версии..."
-download "$SOURCE_URL" "$SOURCE_ARCHIVE"
+if [ -n "${LOCAL_SOURCE:-}" ]; then
+  cp "$LOCAL_SOURCE" "$SOURCE_ARCHIVE"
+else
+  download "$SOURCE_URL" "$SOURCE_ARCHIVE"
+fi
 tar -tzf "$SOURCE_ARCHIVE" >/dev/null 2>&1 || { echo "Ошибка: архив проекта повреждён." >&2; exit 1; }
 SOURCE_ROOT="$(tar -tzf "$SOURCE_ARCHIVE" | head -n 1 | cut -d/ -f1)"
 tar -xzf "$SOURCE_ARCHIVE" -C "$TMP_DIR"
@@ -161,6 +167,20 @@ if [ -n "$CONFIG_SOURCE" ]; then
   (cd "$APP_DIR" && ./keenetic-vpn-panel migrate-config "$CONFIG_SOURCE" >/dev/null) || rollback
 fi
 
+# Keep monitoring decisions and the user's manual VPN pause, never old scripts or PIDs.
+if [ "$INSTALL_KIND" = "go-update" ] && [ -d "${ROLLBACK}/go/generated" ]; then
+  mkdir -p "${APP_DIR}/generated" || rollback
+  if [ -d "${ROLLBACK}/go/generated/backups" ]; then
+    cp -R "${ROLLBACK}/go/generated/backups" "${APP_DIR}/generated/" || rollback
+  fi
+  for state in events.jsonl events.jsonl.1 monitoring-prepared service-routes.json vpn-health.json vpn-recovery.jsonl vpn-recovery.jsonl.1; do
+    src="${ROLLBACK}/go/generated/$state"
+    if [ -f "$src" ]; then
+      cp -p "$src" "${APP_DIR}/generated/$state" || rollback
+    fi
+  done
+fi
+
 cat > "${APP_DIR}/deploy/entware/start_vpn_panel.sh" <<EOF
 #!${SHELL_BIN}
 export SSL_CERT_FILE=/opt/etc/ssl/certs/ca-certificates.crt
@@ -187,7 +207,9 @@ sleep 2
 
 PANEL_PORT="$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "${APP_DIR}/config.json" | head -n 1)"
 PANEL_PORT="${PANEL_PORT:-8088}"
-HEALTH_URL="http://127.0.0.1:${PANEL_PORT}/api/state"
+HEALTH_HOST="$(sed -n 's/.*"host"[[:space:]]*:[[:space:]]*"\([0-9.]*\)".*/\1/p' "${APP_DIR}/config.json" | head -n 1)"
+case "$HEALTH_HOST" in ""|0.0.0.0) HEALTH_HOST=127.0.0.1 ;; esac
+HEALTH_URL="http://${HEALTH_HOST}:${PANEL_PORT}/api/state"
 HEALTH_OK=0
 N=0
 while [ "$N" -lt 10 ]; do
